@@ -1,0 +1,108 @@
+#include <Mouse.h>
+#include <EEPROM.h>
+#include "Protocol.h"
+
+// Native USB CDC + HID; 5V/16MHz ATmega32U4 only. No GPIO or external wiring.
+namespace {
+const uint32_t Magic = 0x48574131UL;
+struct Identity { uint32_t magic; uint32_t id; uint32_t inverse; };
+uint32_t boardId = 0;
+uint16_t pairLow = 0;
+bool pairPending = false;
+uint32_t pairAt = 0;
+Hwac::Parser parser;
+struct Click { uint8_t button; uint16_t duration; };
+Click queue[16];
+uint8_t head = 0, count = 0, manual = 0, active = 0;
+uint16_t defaultDuration = 5;
+uint32_t deadline = 0, nextStart = 0, lastContact = 0, manualSince = 0;
+uint32_t clicks = 0, errors = 0, overflow = 0;
+bool armed = false;
+
+void releaseAll() {
+  bool wasHeld = active || manual;
+  Mouse.release(MOUSE_LEFT | MOUSE_RIGHT | MOUSE_MIDDLE);
+  active = manual = count = head = 0;
+  nextStart = micros() + (wasHeld ? 1000 : 0);
+}
+void identify() {
+  char id[9]; snprintf(id, sizeof(id), "%08lX", (unsigned long)boardId);
+  Serial.print(F("HWAC/1|1.1.0|")); Serial.print(id); Serial.print('|');
+  Serial.print(clicks); Serial.print('|'); Serial.print(errors + parser.errors); Serial.print('|'); Serial.print(overflow); Serial.print('|'); Serial.println(armed ? 1 : 0);
+}
+bool buttonMask(uint16_t value) { return value == 1 || value == 2 || value == 4; }
+void command(uint8_t op, uint16_t value) {
+  lastContact = millis();
+  if (op == '?' && value == 0) { identify(); return; }
+  if (op == 'X' && value == 0) { releaseAll(); armed = boardId != 0; return; }
+  if (op == 'K' && value == 0) return;
+  if (!boardId && op == 'P') { pairLow = value; pairPending = true; pairAt = millis(); return; }
+  if (!boardId && op == 'Q' && pairPending && (uint32_t)(millis() - pairAt) < 2000) {
+    uint32_t candidate = (uint32_t)value << 16 | pairLow;
+    pairPending = false;
+    if (!candidate || candidate == 0xFFFFFFFFUL) { ++errors; return; }
+    // Commit marker last so interrupted pairing cannot create a valid half-written ID.
+    Identity saved = {0, candidate, ~candidate}; EEPROM.put(0, saved); EEPROM.put(0, Magic);
+    boardId = candidate; identify(); return;
+  }
+  if (!boardId || !armed) { ++errors; return; }
+  if (op == 'V') {
+    int8_t x = (int8_t)(value & 0xFF), y = (int8_t)(value >> 8);
+    if (x == -128 || y < 0) { ++errors; return; }
+    Mouse.move(x, y, 0); // A single relative report; no autonomous motion or deferred movement queue.
+    return;
+  }
+  if (op == 'T' && value >= 1 && value <= 1000) { defaultDuration = value; return; }
+  if (op == 'D' && buttonMask(value)) {
+    if (active & value) active = 0; // Transfer a timed press to manual ownership without an extra edge.
+    if (!manual) manualSince = millis();
+    manual |= value; Mouse.press(value); return;
+  }
+  if (op == 'U' && buttonMask(value)) {
+    manual &= ~value;
+    if (!(active & value)) { Mouse.release(value); nextStart = micros() + 1000; }
+    return;
+  }
+  if (op == 'C' || op == 'R' || op == 'M') {
+    uint16_t duration = value ? value : defaultDuration;
+    if (duration < 1 || duration > 1000) { ++errors; return; }
+    if (count == 16) { ++overflow; return; }
+    queue[(head + count) % 16] = {(uint8_t)(op == 'C' ? MOUSE_LEFT : op == 'R' ? MOUSE_RIGHT : MOUSE_MIDDLE), duration};
+    ++count; return;
+  }
+  ++errors;
+}
+void tick() {
+  uint32_t now = micros();
+  if (active && (int32_t)(now - deadline) >= 0) {
+    Mouse.release(active); active = 0; nextStart = micros() + 1000; // At least one HID poll between up and another down.
+  }
+  if (!active && count && (int32_t)(now - nextStart) >= 0) {
+    Click click = queue[head];
+    if (!(manual & click.button)) {
+      head = (head + 1) % 16; --count;
+      active = click.button; Mouse.press(active); ++clicks;
+      deadline = micros() + (uint32_t)click.duration * 1000;
+    }
+  }
+  if (armed && ((uint32_t)(millis() - lastContact) > 1000 || (manual && (uint32_t)(millis() - manualSince) > 30000))) {
+    releaseAll(); armed = false; // Requires an explicit X from the host before accepting more output.
+  }
+}
+}
+void setup() {
+  Serial.begin(115200); // Nominal CDC setting, not USB throughput control. Never wait for Serial.
+  Mouse.begin(); releaseAll();
+  Identity saved; EEPROM.get(0, saved);
+  if (saved.magic == Magic && saved.id && saved.id != 0xFFFFFFFFUL && saved.inverse == ~saved.id) boardId = saved.id;
+}
+void loop() {
+  if (!USBDevice.configured() || !Serial) { if (armed || active || manual || count) releaseAll(); armed = false; return; }
+  // Bounded parsing ensures a serial flood cannot starve release timers.
+  for (uint8_t i = 0; i < 32 && Serial.available(); ++i) {
+    uint8_t op; uint16_t value;
+    if (parser.push((uint8_t)Serial.read(), millis(), op, value)) command(op, value);
+    tick();
+  }
+  tick();
+}

@@ -1,0 +1,73 @@
+#include <iostream>
+#include <stdexcept>
+#include "fakes/Mouse.h"
+uint32_t fakeUs = 0;
+#include "../../firmware/HWAutoClick/HWAutoClick.ino"
+int passed = 0;
+void check(bool ok, const char* name) { if (!ok) throw std::runtime_error(name); ++passed; std::cout << "PASS " << name << '\n'; }
+void send(uint8_t op, uint16_t value = 0, bool corrupt = false) {
+ uint8_t f[] = {Hwac::Sync, op, (uint8_t)value, (uint8_t)(value >> 8), 0}; f[4] = Hwac::crc8(f, 4) ^ (corrupt ? 1 : 0);
+ for (auto b : f) Serial.input.push_back(b);
+ loop();
+}
+void advance(uint32_t us) { fakeUs += us; loop(); }
+int main() {
+ setup(); check(Mouse.buttons == 0 && boardId == 0 && !armed, "Safe unpaired startup");
+ send('?'); check(Serial.output.find("HWAC/1|1.1.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty(), "Identity never clicks");
+ Serial.input.push_back('C'); loop(); check(Mouse.events.empty(), "Unframed noise never clicks");
+ send('P', 0x5678); send('Q', 0x1234); check(boardId == 0x12345678 && !armed, "Explicit pairing persists identity without arming");
+ send('C', 5); check(Mouse.events.empty(), "Unarmed clicks rejected");
+ send('X'); send('C', 5, true); check(Mouse.events.empty() && parser.errors == 1, "Corrupt CRC never clicks");
+ send('C', 5); check(Mouse.buttons == 1 && Mouse.events.back().time == fakeUs, "Click mouse-down immediately after valid frame");
+ advance(4999); check(Mouse.buttons == 1, "Click holds selected duration");
+ advance(1); check(Mouse.buttons == 0, "Firmware releases at deadline");
+ send('C', 5); check(Mouse.buttons == 0, "Distinct up report before next down");
+ advance(1000); check(Mouse.buttons == 1, "Next click starts after report gap");
+ advance(5000); send('X'); advance(1000);
+ send('T', 7); send('R'); check(Mouse.buttons == 2, "Right click uses default duration setting");
+ advance(7000); check(Mouse.buttons == 0, "Default duration released");
+ send('X'); send('D', 4); check(Mouse.buttons == 4, "Hold middle command");
+ send('U', 4); check(Mouse.buttons == 0, "Up command");
+ send('D', 1); advance(1001000); check(Mouse.buttons == 0 && !armed && count == 0, "Heartbeat loss releases and disarms");
+ send('C', 5); check(Mouse.buttons == 0, "Heartbeat alone cannot resume stale clicks");
+ send('K'); send('C', 5); check(Mouse.buttons == 0, "Explicit rearm required");
+ send('X'); send('D', 2); fakeUs += 30001000; send('K'); check(Mouse.buttons == 0 && !armed, "Absolute hold cap despite healthy heartbeat");
+ send('X'); send('D', 1); Serial.open = false; loop(); check(Mouse.buttons == 0 && !armed, "CDC disconnect releases output"); Serial.open = true;
+ send('X'); send('D', 1); USBDevice.online = false; loop(); check(Mouse.buttons == 0 && !armed, "USB deconfiguration releases output"); USBDevice.online = true;
+ send('X'); advance(1000); send('C', 5);
+ for (int i = 0; i < 25; ++i) send('M', 5);
+ check(count == 16 && overflow == 9, "Bounded queue and visible overflow count");
+ send('X'); check(Mouse.buttons == 0 && count == 0, "Emergency clears click queue");
+ advance(1000); send('C', 5); send('D', 1); advance(5000);
+ check(Mouse.buttons == 1, "Manual hold takes ownership of timed click");
+ send('C', 5); send('U', 1); check(Mouse.buttons == 0, "Manual up has a report gap before queued click");
+ advance(1000); check(Mouse.buttons == 1, "Queued click resumes after manual release gap");
+ send('X');
+ send('D', 8); check(Mouse.buttons == 0, "Invalid button mask rejected");
+ send('C', 1001); check(Mouse.buttons == 0 && count == 0, "Unsafe duration rejected");
+ send('P', 1); send('Q', 1); check(boardId == 0x12345678, "Cannot silently replace paired identity");
+ setup(); check(boardId == 0x12345678 && Mouse.buttons == 0, "Identity survives reset with buttons released");
+
+ send('X');
+ size_t reports = Mouse.movements.size(); send('V', 0x05FD);
+ check(Mouse.movements.size() == reports + 1 && Mouse.movements.back().x == -3 && Mouse.movements.back().y == 5 && Mouse.movements.back().wheel == 0, "Relative motion decodes signed X and downward Y");
+ advance(20000); check(Mouse.movements.size() == reports + 1, "Movement command never creates autonomous or queued repeats");
+ send('D', 1); send('V', 0x0201);
+ check(Mouse.buttons == 1 && Mouse.movements.back().buttons == 1, "Movement preserves held button state");
+ send('X'); reports = Mouse.movements.size(); send('V', 0xFF01); send('V', 0x0180);
+ check(Mouse.movements.size() == reports, "Invalid upward/extreme movement arguments rejected");
+ send('V', 0x0501, true); check(Mouse.movements.size() == reports, "Bad CRC movement cannot move cursor");
+ advance(1001000); send('V', 0x0501);
+ check(Mouse.movements.size() == reports && !armed, "Expired lease blocks all motion");
+ send('X'); send('V', 0x0501); Serial.open = false; loop(); reports = Mouse.movements.size(); send('V', 0x0501);
+ check(Mouse.movements.size() == reports, "Disconnected CDC cannot send movement"); Serial.input.clear(); Serial.open = true;
+
+ Hwac::Parser p; uint8_t op = 0; uint16_t value = 0;
+ uint8_t f[] = {0xA5, 'C', 5, 0, 0xCB};
+ p.push(f[0], 0, op, value); p.push(f[1], 100, op, value);
+ bool accepted = false; for (auto b : f) accepted = p.push(b, 101, op, value) || accepted;
+ check(accepted && op == 'C' && value == 5 && p.errors == 1, "Parser timeout and shared golden CRC vector");
+ const uint8_t standard[] = {'1','2','3','4','5','6','7','8','9'};
+ check(Hwac::crc8(standard, 9) == 0xF4, "Standard CRC vector");
+ std::cout << passed << " firmware simulation checks passed (no USB hardware).\n";
+}

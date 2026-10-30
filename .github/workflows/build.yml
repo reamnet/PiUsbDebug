@@ -1,0 +1,34 @@
+name: Build and test
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+      - run: ./scripts/package.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HWAutoClick-win-x64
+          path: artifacts/HWAutoClick-win-x64.zip
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./scripts/test-firmware.sh
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: '1.3.1'
+      - run: |
+          arduino-cli core update-index --additional-urls https://raw.githubusercontent.com/sparkfun/Arduino_Boards/main/IDE_Board_Manager/package_sparkfun_index.json
+          arduino-cli core install arduino:avr@1.8.6
+          arduino-cli core install SparkFun:avr@1.1.13 --additional-urls https://raw.githubusercontent.com/sparkfun/Arduino_Boards/main/IDE_Board_Manager/package_sparkfun_index.json
+          arduino-cli lib install Mouse@1.0.1
+          arduino-cli compile --fqbn SparkFun:avr:promicro:cpu=16MHzatmega32U4 --warnings all --output-dir artifacts/firmware firmware/HWAutoClick
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HWAutoClick-firmware
+          path: artifacts/firmware/*.hex

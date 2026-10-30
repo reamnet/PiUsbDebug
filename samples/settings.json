@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "enabled": false,
+  "autoConnect": true,
+  "startWithWindows": false,
+  "startMinimized": false,
+  "minimizeToTray": true,
+  "debugLogging": false,
+  "startupDelaySeconds": 30,
+  "clickDurationMs": 5,
+  "deviceId": null,
+  "lastPort": null,
+  "activeProfile": 0,
+  "profiles": [
+    {
+      "name": "Default",
+      "bindings": [
+        {
+          "trigger": 35,
+          "action": "LeftClick",
+          "enabled": true,
+          "cps": 10
+        }
+      ]
+    }
+  ],
+  "pullDown": {
+    "enabled": false,
+    "toggleKey": 119,
+    "countsPerSecond": 30,
+    "speedVariationPercent": 15,
+    "angleVariationDegrees": 3
+  }
+}

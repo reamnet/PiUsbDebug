@@ -1,0 +1,294 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Threading;
+using HWAutoClick.Core;
+using MouseAction = HWAutoClick.Core.MouseAction;
+using KeyBinding = HWAutoClick.Core.KeyBinding;
+using Forms = System.Windows.Forms;
+using WinDialogs = Microsoft.Win32;
+
+namespace HWAutoClick.Windows;
+public partial class MainWindow : Window
+{
+    private static readonly string ConfigPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "HWAutoClick", "settings.json");
+    private Settings settings = new();
+    private readonly Diagnostics log = new();
+    private readonly SerialConnection connection;
+    private readonly BindingEngine engine;
+    private readonly PullDownEngine pullDown;
+    private readonly KeyboardHook hook;
+    private readonly Forms.NotifyIcon tray;
+    private readonly DispatcherTimer timer;
+    private bool loading, exiting;
+    private KeyBinding? recordingBinding;
+    private SerialDevice[] lastDevices = [];
+    public bool StartHidden => settings.StartMinimized;
+    private sealed record KeyChoice(int Code, string Name);
+    private static readonly KeyChoice[] Keys = Enumerable.Range(8, 247).Where(v => v != 0x7B)
+        .Select(v => new KeyChoice(v, KeyInterop.KeyFromVirtualKey(v).ToString()))
+        .Where(k => k.Name != "None").DistinctBy(k => k.Name).OrderBy(k => k.Name).ToArray();
+    public MainWindow(bool startup)
+    {
+        InitializeComponent();
+        string? problem = null;
+        if (File.Exists(ConfigPath))
+        {
+            try { settings = ConfigStore.Load(ConfigPath); }
+            catch (Exception e)
+            {
+                problem = $"Settings could not be read: {e.Message} Defaults loaded; mappings disabled.";
+                try { File.Copy(ConfigPath, ConfigPath + $".invalid-{DateTime.UtcNow:yyyyMMddHHmmssfff}"); }
+                catch (Exception backupError) { problem += $" Backup failed: {backupError.Message}"; }
+            }
+        }
+        log.Enabled = settings.DebugLogging;
+        connection = new(log);
+        connection.Settings(false, settings.DeviceId); // Startup delay applies before discovery.
+        engine = new(connection);
+        pullDown = new(connection);
+        bool enabledAtStartup = settings.Enabled; settings.Enabled = false; pullDown.Configure(settings); settings.Enabled = enabledAtStartup;
+        connection.ConnectionLost += StopOutputs;
+        hook = new(engine, pullDown, connection.IsBoardMouse, log);
+        hook.Emergency += () => Dispatcher.BeginInvoke(EmergencyStop);
+        hook.PullDownToggled += armed => Dispatcher.BeginInvoke(() =>
+        {
+            if (exiting) return;
+            settings.PullDown.Enabled = armed; PullEnabledBox.IsChecked = armed;
+            Notice.Text = armed ? "Pull-down armed. Enable mappings, then press a fresh left+right mouse chord." : "Pull-down off.";
+        });
+        hook.Recorded += key => Dispatcher.BeginInvoke(() => CompleteRecording(key));
+        connection.Paired += (id, port) => Dispatcher.BeginInvoke(() =>
+        {
+            if (exiting) return;
+            settings.DeviceId = id; settings.LastPort = port;
+            try { ConfigStore.Save(ConfigPath, settings); ApplyOutputs(); }
+            catch (Exception e) { Notice.Text = e.Message; }
+        });
+        KeyColumn.ItemsSource = Keys;
+        ActionColumn.ItemsSource = Enum.GetValues<MouseAction>();
+        PullHotkey.ItemsSource = Keys;
+        LoadControls();
+        Notice.Text = problem ?? "Flash the board using Firmware setup. Enable mappings when you are ready.";
+        tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Application, Text = "HWAutoClick", Visible = true };
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add("Enable", null, (_, _) => Dispatcher.Invoke(() => SetEnabled(true)));
+        menu.Items.Add("Disable", null, (_, _) => Dispatcher.Invoke(() => SetEnabled(false)));
+        menu.Items.Add("Open Settings", null, (_, _) => Dispatcher.Invoke(OpenSettings));
+        menu.Items.Add("Reconnect Arduino", null, (_, _) => connection.Refresh());
+        menu.Items.Add("Test Click", null, (_, _) => Dispatcher.Invoke(() => Test('C')));
+        menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(Exit));
+        tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => Dispatcher.Invoke(OpenSettings);
+        timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+        timer.Tick += (_, _) => UpdateStatus(); timer.Start();
+        _ = StartAsync(startup);
+    }
+    private async Task StartAsync(bool startup)
+    {
+        if (startup && settings.StartupDelaySeconds > 0) await Task.Delay(TimeSpan.FromSeconds(settings.StartupDelaySeconds));
+        if (exiting) return;
+        connection.Settings(settings.AutoConnect, settings.DeviceId);
+        connection.Refresh(); ApplyOutputs();
+    }
+    private void LoadControls()
+    {
+        loading = true;
+        Profiles.ItemsSource = null; Profiles.ItemsSource = settings.Profiles; Profiles.SelectedIndex = settings.ActiveProfile;
+        Bindings.ItemsSource = settings.Current.Bindings; ProfileName.Text = settings.Current.Name;
+        EnabledBox.IsChecked = settings.Enabled; AutoBox.IsChecked = settings.AutoConnect;
+        StartupBox.IsChecked = settings.StartWithWindows; MinimizedBox.IsChecked = settings.StartMinimized;
+        TrayBox.IsChecked = settings.MinimizeToTray; DebugBox.IsChecked = settings.DebugLogging;
+        DurationBox.Text = settings.ClickDurationMs.ToString(); DelayBox.Text = settings.StartupDelaySeconds.ToString();
+        PullEnabledBox.IsChecked = settings.PullDown.Enabled; PullHotkey.SelectedValue = settings.PullDown.ToggleKey;
+        PullSpeed.Text = settings.PullDown.CountsPerSecond.ToString(); PullVariation.Text = settings.PullDown.SpeedVariationPercent.ToString(); PullAngle.Text = settings.PullDown.AngleVariationDegrees.ToString();
+        loading = false;
+    }
+    private void StopOutputs() { engine.Stop(); pullDown.Stop(); }
+    private void ApplyOutputs() { engine.Configure(settings); pullDown.Configure(settings); }
+    private bool ReadControls()
+    {
+        if (!Bindings.CommitEdit(DataGridEditingUnit.Cell, true) || !Bindings.CommitEdit(DataGridEditingUnit.Row, true))
+        { StopOutputs(); Notice.Text = "Finish or correct the binding edit first."; return false; }
+        try
+        {
+            if (!int.TryParse(DurationBox.Text, out int duration) || !int.TryParse(DelayBox.Text, out int delay)) throw new InvalidDataException("Enter whole numbers for duration and startup delay.");
+            settings.ClickDurationMs = duration; settings.StartupDelaySeconds = delay;
+            settings.Enabled = EnabledBox.IsChecked == true; settings.AutoConnect = AutoBox.IsChecked == true;
+            settings.StartWithWindows = StartupBox.IsChecked == true; settings.StartMinimized = MinimizedBox.IsChecked == true;
+            settings.MinimizeToTray = TrayBox.IsChecked == true; settings.DebugLogging = DebugBox.IsChecked == true;
+            if (!int.TryParse(PullSpeed.Text, out int speed) || !int.TryParse(PullVariation.Text, out int variation) || !int.TryParse(PullAngle.Text, out int angle) || PullHotkey.SelectedValue is not int toggleKey)
+                throw new InvalidDataException("Enter whole numbers for pull-down speed, variation, and angle, and select a toggle key.");
+            settings.PullDown = new() { Enabled = PullEnabledBox.IsChecked == true, CountsPerSecond = speed, SpeedVariationPercent = variation, AngleVariationDegrees = angle, ToggleKey = toggleKey };
+            settings.Validate(); return true;
+        }
+        catch (Exception e) { StopOutputs(); Notice.Text = e.Message; return false; }
+    }
+    private void SaveClick(object sender, RoutedEventArgs e)
+    {
+        if (!ReadControls()) return;
+        try
+        {
+            hook.CancelRecording(); RecordButton.Content = "Record trigger";
+            ApplyOutputs(); connection.Settings(settings.AutoConnect, settings.DeviceId); log.Enabled = settings.DebugLogging;
+            StartupManager.SetEnabled(settings.StartWithWindows); ConfigStore.Save(ConfigPath, settings);
+            Notice.Text = $"Applied and saved to {ConfigPath}";
+        }
+        catch (Exception error) { StopOutputs(); Notice.Text = $"Settings were not fully applied: {error.Message}"; }
+    }
+    private void SetEnabled(bool enabled)
+    {
+        EnabledBox.IsChecked = enabled;
+        // Stopping must always work, even while an editor contains invalid input.
+        if (!enabled)
+        {
+            StopOutputs(); settings.Enabled = false;
+            Notice.Text = "Mappings and pull-down stopped; release-all requested.";
+            return;
+        }
+        if (!ReadControls()) { StopOutputs(); EnabledBox.IsChecked = false; settings.Enabled = false; return; }
+        hook.CancelRecording(); RecordButton.Content = "Record trigger";
+        ApplyOutputs();
+        Notice.Text = enabled ? "Mappings enabled. Ctrl+Alt+F12 stops output." : "Mappings disabled; release-all requested.";
+    }
+    private void EnableClick(object sender, RoutedEventArgs e) => SetEnabled(EnabledBox.IsChecked == true);
+    private void EmergencyStop()
+    {
+        StopOutputs(); settings.Enabled = false; EnabledBox.IsChecked = false;
+        settings.PullDown.Enabled = false; PullEnabledBox.IsChecked = false;
+        hook.CancelRecording(); RecordButton.Content = "Record trigger";
+        Notice.Text = "Emergency stop: mappings disabled and release-all requested. Firmware also enforces a heartbeat timeout.";
+        log.Write("Emergency stop");
+    }
+    private void EmergencyClick(object sender, RoutedEventArgs e) => EmergencyStop();
+    private void UpdateStatus()
+    {
+        ConnectionText.Text = connection.Status;
+        PullStatus.Text = !connection.Connected ? "Pull-down: waiting for a board connection." :
+            connection.Identity?.SupportsMotion != true ? "Pull-down needs firmware 1.1.0 or newer. Use Firmware setup to upload this release." :
+            !connection.MotionReady ? "Pull-down paused: board USB identity unavailable. Refresh devices to identify its HID output safely." :
+            !hook.MouseInputAvailable ? "Pull-down unavailable: physical mouse monitoring failed. See Diagnostics." :
+            !settings.Enabled ? "Pull-down paused: enable mappings above." :
+            !pullDown.Armed ? "Pull-down off." : pullDown.Active ? "Pull-down active — release either mouse button to stop." : "Pull-down armed — press left + right on the same physical mouse.";
+        var devices = connection.Devices;
+        if (!ReferenceEquals(devices, lastDevices))
+        {
+            string? selected = (Ports.SelectedItem as SerialDevice)?.Port ?? settings.LastPort;
+            Ports.ItemsSource = devices; Ports.SelectedItem = devices.FirstOrDefault(d => d.Port == selected) ?? devices.FirstOrDefault();
+            lastDevices = devices;
+        }
+        var info = connection.Identity;
+        LiveText.Text = $"Last key: {KeyInterop.KeyFromVirtualKey(Volatile.Read(ref hook.LastKey))}  ·  Last command: {log.LastCommand}  ·  Host sent {log.Sent}, dropped {log.Dropped}" +
+            (info is not null ? $"  ·  Board clicks {info.Clicks}, errors {info.Errors}, overflow {info.Overflow}" : "");
+    }
+    private void ConnectClick(object sender, RoutedEventArgs e)
+    {
+        if (Ports.SelectedItem is not SerialDevice device) { Notice.Text = "Select the board's COM port first."; return; }
+        StopOutputs(); connection.Connect(device.Port);
+    }
+    private void DisconnectClick(object sender, RoutedEventArgs e) { StopOutputs(); connection.Disconnect(); }
+    private void RefreshClick(object sender, RoutedEventArgs e) => connection.Refresh();
+    private void Test(char op)
+    {
+        if (!connection.Connected) { Notice.Text = "Connect a verified firmware board before testing."; return; }
+        if (!int.TryParse(DurationBox.Text, out int duration) || duration is < 1 or > 1000) { Notice.Text = "Click duration must be 1–1000 ms."; return; }
+        connection.TrySend(new((byte)op, (ushort)duration, Stopwatch.GetTimestamp()));
+    }
+    private void TestLeftClick(object sender, RoutedEventArgs e) => Test('C');
+    private void TestRightClick(object sender, RoutedEventArgs e) => Test('R');
+    private void AddBindingClick(object sender, RoutedEventArgs e)
+    {
+        settings.Current.Bindings.Add(new() { Enabled = false }); Bindings.Items.Refresh();
+        Bindings.SelectedItem = settings.Current.Bindings.Last();
+    }
+    private void RemoveBindingClick(object sender, RoutedEventArgs e)
+    {
+        if (Bindings.SelectedItem is KeyBinding binding) { StopOutputs(); settings.Current.Bindings.Remove(binding); Bindings.Items.Refresh(); }
+    }
+    private void RecordClick(object sender, RoutedEventArgs e)
+    {
+        if (Bindings.SelectedItem is not KeyBinding binding) { Notice.Text = "Select a binding to record its trigger."; return; }
+        settings.Enabled = false; EnabledBox.IsChecked = false; recordingBinding = binding;
+        RecordButton.Content = "Press a key…"; hook.RecordNextKey();
+    }
+    private void CompleteRecording(int key)
+    {
+        if (recordingBinding is not null) recordingBinding.Trigger = key;
+        recordingBinding = null; RecordButton.Content = "Record trigger"; Bindings.Items.Refresh();
+        Notice.Text = "Trigger recorded. Apply and enable mappings when ready.";
+    }
+    private void ProfileChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (loading || Profiles.SelectedIndex < 0) return;
+        StopOutputs(); settings.ActiveProfile = Profiles.SelectedIndex;
+        Bindings.ItemsSource = settings.Current.Bindings; ProfileName.Text = settings.Current.Name;
+        settings.Enabled = false; EnabledBox.IsChecked = false;
+    }
+    private void NewProfileClick(object sender, RoutedEventArgs e)
+    {
+        if (settings.Profiles.Count >= 32) return;
+        StopOutputs(); settings.Profiles.Add(new() { Name = $"Profile {settings.Profiles.Count + 1}" });
+        settings.ActiveProfile = settings.Profiles.Count - 1; settings.Enabled = false; LoadControls();
+    }
+    private void DeleteProfileClick(object sender, RoutedEventArgs e)
+    {
+        if (settings.Profiles.Count <= 1) return;
+        StopOutputs(); settings.Profiles.RemoveAt(settings.ActiveProfile); settings.ActiveProfile = 0; settings.Enabled = false; LoadControls();
+    }
+    private void RenameClick(object sender, RoutedEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(ProfileName.Text) || ProfileName.Text.Length > 80) { Notice.Text = "Use a profile name of 1–80 characters."; return; }
+        settings.Current.Name = ProfileName.Text.Trim(); Profiles.Items.Refresh();
+    }
+    private void ImportClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new WinDialogs.OpenFileDialog { Filter = "JSON settings|*.json" };
+        if (dialog.ShowDialog() != true) return;
+        try { var imported = ConfigStore.Load(dialog.FileName); imported.Enabled = false; StopOutputs(); settings = imported; LoadControls(); Notice.Text = "Imported with mappings disabled. Apply to save and update startup settings."; }
+        catch (Exception error) { Notice.Text = $"Import failed: {error.Message}"; }
+    }
+    private void ExportClick(object sender, RoutedEventArgs e)
+    {
+        if (!ReadControls()) return;
+        var dialog = new WinDialogs.SaveFileDialog { Filter = "JSON settings|*.json", FileName = "hwautoclick-settings.json" };
+        if (dialog.ShowDialog() != true) return;
+        try { ConfigStore.Save(dialog.FileName, settings); Notice.Text = "Configuration exported. Board identity is included; select and pair a different board explicitly on another PC."; }
+        catch (Exception error) { Notice.Text = error.Message; }
+    }
+    private void DefaultsClick(object sender, RoutedEventArgs e)
+    { StopOutputs(); settings = new(); LoadControls(); Notice.Text = "Defaults restored in the editor. Apply to save."; }
+    private void DiagnosticsClick(object sender, RoutedEventArgs e)
+    {
+        var text = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12 };
+        var window = new Window { Title = "Diagnostics · app timing excludes USB/HID delivery", Width = 900, Height = 500, Content = text, Owner = this };
+        var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        void Update() { text.Text = connection.Status + $"\nHost writes: {log.Sent}; dropped: {log.Dropped}\nNo per-click acknowledgment: actual lost clicks cannot be inferred from host writes alone.\n\n" + log.Snapshot(); text.ScrollToEnd(); }
+        refresh.Tick += (_, _) => Update(); window.Closed += (_, _) => refresh.Stop(); Update(); refresh.Start(); window.Show();
+    }
+    private void FirmwareClick(object sender, RoutedEventArgs e)
+    {
+        string file = Path.Combine(AppContext.BaseDirectory, "docs", "firmware-setup.md");
+        if (File.Exists(file))
+        {
+            try { Process.Start(new ProcessStartInfo("notepad.exe") { ArgumentList = { file } }); }
+            catch (Exception error) { Notice.Text = $"Open {file}: {error.Message}"; }
+        }
+        else MessageBox.Show(this, "Open docs/firmware-setup.md in the source or release package. Install the SparkFun AVR boards in Arduino IDE, select Pro Micro / ATmega32U4 (5V, 16 MHz), open firmware/HWAutoClick/HWAutoClick.ino and upload to the explicitly selected COM port. No automatic flashing is performed.", "Firmware setup");
+    }
+    public void OpenSettings() { Show(); WindowState = WindowState.Normal; Activate(); }
+    private void OnStateChanged(object? sender, EventArgs e) { if (WindowState == WindowState.Minimized && settings.MinimizeToTray) Hide(); }
+    private void OnClosing(object? sender, CancelEventArgs e) { if (!exiting && settings.MinimizeToTray) { e.Cancel = true; Hide(); } else if (!exiting) { e.Cancel = true; Exit(); } }
+    private void ExitClick(object sender, RoutedEventArgs e) => Exit();
+    private void Exit()
+    {
+        ShutdownServices();
+        Application.Current.Shutdown();
+    }
+    internal void ShutdownServices()
+    {
+        if (exiting) return;
+        exiting = true; timer?.Stop(); hook?.Dispose(); engine?.Dispose(); pullDown?.Dispose(); connection?.Dispose();
+        if (tray is not null) { tray.Visible = false; tray.Dispose(); }
+    }
+}

@@ -1,0 +1,90 @@
+# HWAutoClick
+
+A Windows 10/11 x64 controller and Arduino Pro Micro firmware for **End → one USB HID mouse click**. A persistent USB CDC serial connection carries five-byte commands; the ATmega32U4 sends mouse reports and times button release. One USB cable supplies power, serial communication, and the HID mouse interface. No GPIO, soldering, AutoHotkey, Interception, or custom Windows input driver is used.
+
+This board is a separate USB mouse alongside your existing mouse. It uses the board package's normal USB identity; it does not impersonate Logitech hardware. Compatibility depends on Windows and the receiving application. This project does not bypass application security or anti-cheat protections.
+
+## Download and documentation
+
+- [Download the Windows x64 package](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAutoClick-win-x64.zip)
+- [Download source only](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAutoClick-source.zip)
+- [Checksums and package details](https://github.com/reamnet/HWAutoClick/blob/main/downloads/README.md)
+- [Step-by-step user guide](docs/user-guide.md)
+- [Firmware upload guide](docs/firmware-setup.md) · [Troubleshooting](docs/troubleshooting.md)
+- [Build validation and limitations](docs/validation.md) · [Changelog](CHANGELOG.md)
+
+Downloads are stored in the repository's `downloads/` directory. Firmware **1.1.0** is included and must be uploaded deliberately for pull-down support. The EXE includes the settings GUI; no separate launcher configuration is required.
+
+## First use
+
+1. Use a **5V/16MHz ATmega32U4 Pro Micro** with a USB **data** cable. Uno, Nano/ATmega328P, and 3.3V/8MHz boards are different targets.
+2. Extract `HWAutoClick-win-x64.zip`. Launch `HWAutoClick.exe`; the .NET runtime is included. Optionally run the supplied `install.ps1` for a per-user Start menu installation. Administrator access is not needed.
+3. Follow [Firmware setup](docs/firmware-setup.md) to upload `firmware/HWAutoClick/HWAutoClick.ino` using Arduino IDE. Uploading is always a deliberate action to a selected board.
+4. Close Arduino Serial Monitor. In HWAutoClick, Refresh, select the board's COM port, and **Connect / pair selected**. This assigns a random board ID in EEPROM. The app remembers it across COM-port changes and reboots.
+5. Leave click duration at **5 ms**, enable mappings, and press **Apply & save**. The default profile maps End to one left click; holding End does not repeat it.
+6. Test in a harmless Windows application. To use G HUB, assign a mouse control to send **End** and confirm the Last key display shows End.
+
+**Ctrl+Alt+F12 disables mappings and requests release-all.** The Exit button and tray Exit terminate the app. Closing/minimizing the window goes to the tray when configured.
+
+See [Hardware acceptance tests](docs/testing.md) before depending on this for daily use. Windows GUI execution, real serial ports, USB reports, G HUB, reboot, and startup behavior require a Windows PC and board; they cannot be established by a cross-build or simulation.
+
+## Controls
+
+- Add independently configured bindings. Choose keys from the dropdown or select a row and Record trigger. F12 is reserved for the emergency shortcut. Normal keyboard input is never blocked; injected key events are accepted when Windows delivers them.
+- Choose left/right/middle click, hold left/right/middle until key-up, release-all, or repeated left/right clicks. Ordinary single clicks send exactly one command. Hold duration is global and runs in firmware. Repeat rate is 1–100 CPS, with a period longer than duration + 1 ms; exact rates depend on scheduling and USB.
+- Apply saves edits; enabling uses the current editor settings. Profiles are alternative binding sets. Switching profiles disables mappings until explicitly enabled. Import/export transfers the full settings file and all profiles. Import starts disabled.
+- Startup is opt-in under the current user's Windows Run key. A single named entry prevents duplicate startup registrations, and a per-session mutex prevents multiple app instances. The configurable logon delay defaults to 30 seconds; it never delays a key-triggered command. Keep the executable at its installed path, or reapply startup settings after moving it.
+- Settings: `%APPDATA%\HWAutoClick\settings.json`, atomically replaced on save. Invalid settings load disabled defaults and are backed up where possible. Board ID is included in export: explicitly Connect a different board on another PC. No administrator elevation or security-setting changes are performed.
+
+## Configurable pull-down (firmware 1.1.0+)
+
+The **Pull-down** section is built into the Windows EXE. Upload this release's firmware once, turn on **Arm pull-down**, enable mappings, and Apply & save. Hold the physical left and right buttons **on the same mouse** to move downward; release either button to stop. **F8** toggles the feature; select a different toggle key in the GUI if needed. A fresh mouse-button chord is required after enabling, toggling on, applying settings, or reconnecting. The master mapping switch and Ctrl+Alt+F12 stop movement as well as clicking. The toggle state is saved with Apply & save.
+
+Defaults: **30 HID counts/second**, **15% speed variation**, **3° angle variation**, initially **off**. Speed is configurable from 1–1000 counts/s, speed variation 0–50%, and angle variation 0–15°. Set both variations to zero for straight, fixed-rate movement. Variations ease between bounded random targets; fractional accumulation supports speeds below one HID count per update. These are relative HID counts, not screen pixels; Windows acceleration and application sensitivity affect visible motion. Variation cannot guarantee how a log or automated classifier describes the motion.
+
+Raw Input tracks physical button edges per mouse on the dedicated input thread. SendInput events and the Pro Micro's own HID output do not activate pull-down. The app identifies and excludes the board by its USB VID/PID metadata; movement stays disabled if that metadata is unavailable. The two held buttons must belong to one physical mouse; a left button on mouse A and a right button on mouse B do not combine. This feature does not intercept or hide normal mouse input.
+
+Movement commands are generated roughly every 20 ms while active and delivered through a latest-value mailbox: no burst of stale movement is replayed after release. Each firmware command produces one relative HID report and never starts autonomous motion. A stalled input pump or motion scheduler stops movement and requires a fresh chord. One report already in flight cannot be recalled. Raw Input filtering, physical hold/release, and the GUI must still be verified on Windows with your board using the hardware checklist.
+
+Existing settings default this feature to off. If an old configuration already used F8 as a click binding, migration preserves it and selects another free toggle key. New configurations reject a toggle key shared with an enabled click binding, and F12 remains reserved for emergency stop.
+
+## Reconnection and safety
+
+Automatic discovery probes only likely Arduino/SparkFun USB serial devices, using read-only Windows device metadata and a protocol handshake. Unknown ports appear for explicit selection. Opening a serial port can reset some boards; close other serial programs first. See [Troubleshooting](docs/troubleshooting.md).
+
+The remembered firmware ID, not the COM number, selects a board. Multiple matches require explicit selection. An unpaired board is never automatically provisioned. No mouse command is sent to a port before protocol verification. Firmware 1.0.0 still supports clicks, but the new movement feature requires 1.1.0 or newer and the GUI reports when an update is needed. The ID is an accidental-selection guard, not cryptographic authentication. EEPROM cloning can duplicate IDs.
+
+The firmware releases buttons after their duration, on release-all, on CDC/USB disconnect when detectable, on a **1-second communication lease timeout**, or after a **30-second continuous manual hold**. It then requires explicit rearming by a verified host connection. Disconnection stops mapping workers and drops stale host commands; output is not replayed on reconnect. Physical key state must return to key-up before another single press is accepted. Emergency stop and shutdown request release-all ahead of pending host commands. Already transmitted USB data cannot be recalled.
+
+No software can promise release after every hardware/OS failure. If output is stuck, press the emergency shortcut, exit, or unplug the Pro Micro. Do not enable startup mapping until the acceptance tests pass.
+
+## Build
+
+- .NET **10 LTS** SDK (pinned in `global.json`), Windows targeting support, and PowerShell for packaging. WPF runtime requires Windows. Cross-compilation works on Linux with `EnableWindowsTargeting` already configured.
+- Arduino IDE 2 or Arduino CLI 1.3.1, Arduino AVR Boards 1.8.6, SparkFun AVR Boards 1.1.13, and Arduino Mouse 1.0.1. See firmware guide.
+- C++17 compiler for firmware simulation tests.
+
+```powershell
+dotnet build HWAutoClick.sln -c Release
+dotnet run --project tests/HWAutoClick.Tests -c Release
+./scripts/build-firmware.ps1
+./scripts/package.ps1
+```
+
+`package.ps1` builds/tests and publishes an untrimmed, self-contained Windows x64 executable, then copies firmware source, docs, sample settings, and installation scripts into `artifacts/HWAutoClick-win-x64.zip`. Firmware binaries require matching dependency sources in `artifacts/firmware-dependencies`. The tested cross-platform `scripts/package.py` builds and bundles both when given all four AVR paths (see validation report). The executable is unsigned: SmartScreen may show an unknown-publisher warning. No signing identity is supplied or fabricated.
+
+On Linux/macOS, run `./scripts/test-firmware.sh` for the actual sketch with simulated Mouse/Serial/EEPROM. An offline AVR build is also available with `scripts/build-firmware-local.py --help`; it requires installed trusted toolchain/core/library paths and uses SparkFun's Pro Micro variant and normal VID/PID. No build script flashes a board automatically.
+
+## Source layout
+
+| Location | Responsibility |
+|---|---|
+| `firmware/HWAutoClick` | CRC parser, EEPROM identity, CDC commands, nonblocking click queue, HID output, safety timers |
+| `src/HWAutoClick.Core` | Shared wire protocol, configuration, mapping engine, diagnostics, replaceable command sink |
+| `src/HWAutoClick.Windows` | WPF controls, global keyboard hook, discovery/serial worker, startup, tray, single instance |
+| `tests` | Host behavior tests and firmware logic simulation |
+| `scripts` | Build, simulation, packaging, per-user install/uninstall |
+
+[Protocol specification](docs/protocol.md) · [Validation report](docs/validation.md) · [Third-party notices](THIRD-PARTY-NOTICES.md)
+
+Existing repository license: GPL-2.0; see LICENSE. Referenced Arduino components retain their upstream licenses.

@@ -1,0 +1,107 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace HWAutoClick.Core;
+public enum MouseAction { LeftClick, RightClick, MiddleClick, HoldLeft, HoldRight, HoldMiddle, ReleaseAll, RepeatLeft, RepeatRight }
+public sealed class KeyBinding
+{
+    public int Trigger { get; set; } = 0x23;
+    public MouseAction Action { get; set; } = MouseAction.LeftClick;
+    public bool Enabled { get; set; } = true;
+    public int Cps { get; set; } = 10;
+    public KeyBinding Copy() => (KeyBinding)MemberwiseClone();
+}
+public sealed class Profile
+{
+    public string Name { get; set; } = "Default";
+    public List<KeyBinding> Bindings { get; set; } = [new()];
+}
+public sealed class PullDownSettings
+{
+    public bool Enabled { get; set; }
+    public int ToggleKey { get; set; } = 0x77; // F8
+    public int CountsPerSecond { get; set; } = 30;
+    public int SpeedVariationPercent { get; set; } = 15;
+    public int AngleVariationDegrees { get; set; } = 3;
+    public PullDownSettings Copy() => (PullDownSettings)MemberwiseClone();
+    public void Validate()
+    {
+        if (ToggleKey is < 8 or > 254 || ToggleKey == 0x7B || CountsPerSecond is < 1 or > 1000 ||
+            SpeedVariationPercent is < 0 or > 50 || AngleVariationDegrees is < 0 or > 15)
+            throw new InvalidDataException("Pull-down needs a toggle key other than F12, speed 1–1000 HID counts/s, speed variation 0–50%, and angle 0–15 degrees.");
+    }
+}
+public sealed class Settings
+{
+    public int Version { get; set; } = 1;
+    public bool Enabled { get; set; }
+    public bool AutoConnect { get; set; } = true;
+    public bool StartWithWindows { get; set; }
+    public bool StartMinimized { get; set; }
+    public bool MinimizeToTray { get; set; } = true;
+    public bool DebugLogging { get; set; }
+    public int StartupDelaySeconds { get; set; } = 30;
+    public int ClickDurationMs { get; set; } = 5;
+    public uint? DeviceId { get; set; }
+    public string? LastPort { get; set; }
+    public int ActiveProfile { get; set; }
+    public List<Profile> Profiles { get; set; } = [new()];
+    public PullDownSettings PullDown { get; set; } = new();
+    [JsonIgnore] public Profile Current => Profiles[ActiveProfile];
+    public void Validate()
+    {
+        if (PullDown is null) throw new InvalidDataException("Pull-down settings cannot be null.");
+        PullDown.Validate();
+        if (Version != 1 || ClickDurationMs is < 1 or > 1000 || StartupDelaySeconds is < 0 or > 600)
+            throw new InvalidDataException("Use configuration v1, click duration 1–1000 ms, startup delay 0–600 seconds.");
+        if (DeviceId is 0 or uint.MaxValue) throw new InvalidDataException("Invalid paired board ID.");
+        if (Profiles is null || Profiles.Count is < 1 or > 32 || ActiveProfile < 0 || ActiveProfile >= Profiles.Count)
+            throw new InvalidDataException("Select a valid profile (1–32 profiles allowed).");
+        foreach (var p in Profiles)
+        {
+            if (p is null || string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 80 || p.Bindings is null || p.Bindings.Count > 64)
+                throw new InvalidDataException("Profiles need a name and at most 64 bindings.");
+            foreach (var b in p.Bindings)
+                if (b is null || b.Trigger is < 8 or > 254 || b.Trigger == 0x7B || !Enum.IsDefined(b.Action) || b.Cps is < 1 or > 100 ||
+                    (b.Action is MouseAction.RepeatLeft or MouseAction.RepeatRight && ClickDurationMs + 1 > 1000.0 / b.Cps))
+                    throw new InvalidDataException("Use valid keys (F12 is reserved), CPS 1–100, and repeat interval longer than click duration plus 1 ms.");
+            if (p.Bindings.Where(b => b.Enabled).GroupBy(b => b.Trigger).Any(g => g.Count() > 1))
+                throw new InvalidDataException("Enabled bindings must have different trigger keys.");
+            if (p.Bindings.Any(b => b.Enabled && b.Trigger == PullDown.ToggleKey))
+                throw new InvalidDataException("The pull-down toggle key cannot also be an enabled click binding.");
+        }
+    }
+}
+public static class ConfigStore
+{
+    public static readonly JsonSerializerOptions Options = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true,
+        Converters = { new JsonStringEnumConverter() }
+    };
+    public static Settings Load(string path)
+    {
+        if (new FileInfo(path).Length > 1048576) throw new InvalidDataException("Configuration exceeds 1 MB.");
+        var text = File.ReadAllText(path);
+        var s = JsonSerializer.Deserialize<Settings>(text, Options) ?? throw new InvalidDataException("Configuration is empty.");
+        using var document = JsonDocument.Parse(text);
+        if (!document.RootElement.TryGetProperty("pullDown", out _))
+        {
+            // Older settings may already bind F8. Preserve those bindings and pick an unused toggle.
+            var used = s.Profiles?.Where(p => p is not null && p.Bindings is not null)
+                .SelectMany(p => p.Bindings).Where(b => b is not null && b.Enabled).Select(b => b.Trigger).ToHashSet() ?? [];
+            if (used.Contains(s.PullDown.ToggleKey))
+                s.PullDown.ToggleKey = new[] { 0x78, 0x79, 0x7A, 0x76, 0x75, 0x74, 0x13, 0x91 }
+                    .Concat(Enumerable.Range(8, 247)).FirstOrDefault(key => key != 0x7B && !used.Contains(key));
+        }
+        s.Validate(); return s;
+    }
+    public static void Save(string path, Settings settings)
+    {
+        settings.Validate();
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        var temp = path + ".tmp";
+        File.WriteAllText(temp, JsonSerializer.Serialize(settings, Options));
+        File.Move(temp, path, true);
+    }
+}
