@@ -1,5 +1,9 @@
 # Validation report
 
+## G6 combined-button fix
+
+Full Release cross-build passes with zero warnings/errors; **187 host checks** pass. The supplied combined reports (`00 02` = right, `02 02` = right+G6, then `00 02` = G6 released while right remains held) reproduce the old exact-report matching defect. The decoder now reads G6's independent bit, retaining the same receiver/header/length checks. Tests cover both press orders, ongoing timed clicks while right is held, no restart on right-button changes, and cancellation on G6 release. The existing **55 firmware simulations** remain unchanged. This is an app-only update; native/physical clicking still needs the user's on-PC verification. No board was reflashed here.
+
 ## Captured G6 binding update
 
 Full Release cross-build passes with zero warnings/errors; **173 host checks** pass, including replay of the supplied C547 G6 press/release reports, receiver/usage/header rejection, duplicate handling, conservative unknown-state release, removal/rediscovery clearing, release beyond the eight-report logging limit, immediate first request, cancellation, and linked CPS/randomness/min/max controls. The existing **55 firmware simulations** remain unchanged. The user supplied live Windows HID logs; this validates the evidence used for the profile, not the new binding's end-to-end execution. Windows Record trigger, continuous vendor HID routing, and physical timing/click delivery still need user acceptance. Firmware is unchanged.

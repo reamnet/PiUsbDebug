@@ -90,3 +90,8 @@ These Windows/G502/physical timing checks remain unrun here; model/ABI tests do 
 4. Test unknown same-stream states/combined buttons, unrelated notifications, receiver removal/reconnect, Apply/profile changes, and emergency stop. No stale repeat burst should replay. G7 is not supported by this profile; collect its separate press/release reports before adding it. Measure actual OS/USB timing if necessary; there is no zero-latency or human-input guarantee.
 
 The supplied G6 bytes are replayed in automated tests. These live Windows/new-binding cases remain unrun in the cloud.
+
+
+## G6 plus right-click regression
+
+With the existing saved G6 auto-click binding and updated app (no re-record/reflash): hold right-click, then G6. The first click and ongoing timed clicks must begin while right stays held. Release G6 without releasing right: repetition must stop. Test the reverse order: hold G6, press/release right, and confirm the repeat is neither canceled nor restarted with an extra first click. Repeat with other mouse buttons and with configured randomness. Check captured reports against G6 bit 0x02 in report byte 4. The supplied sequence and timed routing pass automated tests; physical Windows/USB delivery still needs an on-PC check.

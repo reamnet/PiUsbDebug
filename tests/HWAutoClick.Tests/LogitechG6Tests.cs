@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using System.Collections.Concurrent;
 using HWAutoClick.Core;
 
 static class LogitechG6Tests
@@ -23,8 +24,9 @@ static class LogitechG6Tests
         { var other = press.ToArray(); other[position] ^= 1; Report(other); }
         check(edges.Count == 0, "Other report IDs, receiver slots, feature indices and functions cannot activate G6");
         Report(press[..^1]); check(edges.Count == 0, "Truncated G6 notifications cannot activate the binding");
-        Report(press); var unknown = press.ToArray(); unknown[4] = 3; Report(unknown);
-        check(edges.SequenceEqual(new[] { (LogitechG6Trigger.KeyCode, true), (LogitechG6Trigger.KeyCode, false) }), "Unknown states in the same notification stream release instead of guessing at button bits");
+        Report(press); var anotherHighButton = press.ToArray(); anotherHighButton[4] = 3; Report(anotherHighButton);
+        check(edges.SequenceEqual(new[] { (LogitechG6Trigger.KeyCode, true) }), "Another high-byte button bit does not release G6");
+        Report(release);
         edges.Clear(); Report(press); var battery = press.ToArray(); battery[2] = 9; Report(battery);
         check(edges.Count == 1, "Unrelated feature notifications do not spuriously release an active G6");
         g6.Remove(1); check(edges.Last() == (LogitechG6Trigger.KeyCode, false), "Receiver removal immediately releases the captured HID trigger");
@@ -67,6 +69,44 @@ static class LogitechG6Tests
         check(notifications.Count == 0 && binding.RepeatCps == 10, "Active binding copies do not retain UI subscribers or alter editor timing");
         string json = JsonSerializer.Serialize(binding, ConfigStore.Options);
         check(!json.Contains("repeatCps") && !json.Contains("repeatJitterMs"), "UI timing aliases do not create conflicting persisted values");
+
+        byte[] rightOnly = Convert.FromHexString("11010C0000020000000000000000000000000000");
+        byte[] rightAndG6 = Convert.FromHexString("11010C0002020000000000000000000000000000");
+        edges.Clear(); Report(rightOnly); Report(rightAndG6);
+        check(edges.SequenceEqual(new[] { (LogitechG6Trigger.KeyCode, true) }), "The supplied right-click then G6 capture starts G6 while right remains held");
+        Report(rightOnly);
+        check(edges.SequenceEqual(new[] { (LogitechG6Trigger.KeyCode, true), (LogitechG6Trigger.KeyCode, false) }), "Releasing G6 stops it even while right-click remains held");
+        edges.Clear(); Report(press); Report(rightAndG6); Report(press);
+        check(edges.SequenceEqual(new[] { (LogitechG6Trigger.KeyCode, true) }), "Pressing and releasing right-click while holding G6 never restarts its repeat");
+        Report(release); edges.Clear();
+        for (int low = 0; low < 256; low++)
+        {
+            var combination = press.ToArray(); combination[5] = (byte)low; Report(combination);
+        }
+        check(edges.SequenceEqual(new[] { (LogitechG6Trigger.KeyCode, true) }), "Other low-byte button combinations cannot cancel or restart a held G6");
+        for (int low = 0; low < 256; low++)
+        {
+            var combination = release.ToArray(); combination[5] = (byte)low; Report(combination);
+        }
+        check(edges.SequenceEqual(new[] { (LogitechG6Trigger.KeyCode, true), (LogitechG6Trigger.KeyCode, false) }), "Other low-byte buttons cannot keep G6 active after its own bit clears");
+        edges.Clear(); Report(press); Report(press[..^1]);
+        check(edges.Last() == (LogitechG6Trigger.KeyCode, false), "Truncated notifications release G6 even if its byte is present");
+        g6.Clear();
+
+        var combinedSink = new FakeSink(); var combinedDelay = new PendingDelay();
+        using var combinedEngine = new BindingEngine(combinedSink, repeatDelay: combinedDelay);
+        combinedEngine.Configure(config); combinedSink.Clear();
+        var combinedTrigger = new LogitechG6Trigger((key, down) => combinedEngine.Key(key, down));
+        void Combined(byte[] data) => combinedTrigger.Process(1, 0x046D, 0xC547, 0xFF00, 2, data);
+        Combined(rightOnly);
+        check(combinedSink.Commands.Count == 0, "Right-click by itself cannot start G6 auto-clicking");
+        Combined(rightAndG6);
+        var pendingClick = combinedSink.Commands.Single();
+        check(pendingClick.Op == 'C' && !pendingClick.Cancellation.IsCancellationRequested && combinedDelay.Requested, "G6 requests its first left click immediately while physical right-click is held");
+        Combined(press); Combined(rightAndG6);
+        check(combinedSink.Commands.Count == 1 && !pendingClick.Cancellation.IsCancellationRequested && !combinedDelay.Cancellation.IsCancellationRequested, "Toggling right-click neither cancels the pending G6 repeat nor queues another first click");
+        Combined(rightOnly);
+        check(pendingClick.Cancellation.IsCancellationRequested && combinedDelay.Cancellation.IsCancellationRequested, "G6 release with right still held cancels the repeat and unsent click");
     }
     private sealed class PendingDelay : IRepeatDelay
     {
@@ -74,5 +114,43 @@ static class LogitechG6Tests
         public CancellationToken Cancellation;
         public Task Wait(TimeSpan interval, CancellationToken cancellation)
         { Requested = true; Cancellation = cancellation; return Task.Delay(Timeout.InfiniteTimeSpan, cancellation); }
+    }
+    public static async Task RunHeldRightRepeat(Action<bool, string> check)
+    {
+        byte[] right = Convert.FromHexString("11010C0000020000000000000000000000000000");
+        byte[] both = Convert.FromHexString("11010C0002020000000000000000000000000000");
+        byte[] g6Only = Convert.FromHexString("11010C0002000000000000000000000000000000");
+        var sink = new FakeSink(); var delay = new SteppedDelay();
+        using var engine = new BindingEngine(sink, repeatDelay: delay);
+        engine.Configure(new Settings { Enabled = true, Profiles = [new() { Bindings = [new() { Trigger = LogitechG6Trigger.KeyCode, Action = MouseAction.RepeatLeft, MinIntervalMs = 97, MaxIntervalMs = 103 }] }] });
+        sink.Clear();
+        var trigger = new LogitechG6Trigger((key, down) => engine.Key(key, down));
+        void Report(byte[] data) => trigger.Process(1, 0x046D, 0xC547, 0xFF00, 2, data);
+        Report(right); Report(both);
+        var first = await delay.Next(); first.Ready.TrySetResult();
+        var second = await delay.Next();
+        check(sink.Commands.Count == 2 && sink.Commands.All(c => c.Op == 'C'), "Held right-click permits both the immediate G6 click and subsequent timed clicks");
+        Report(g6Only); Report(both);
+        check(!second.Cancellation.IsCancellationRequested && sink.Commands.Count == 2, "Right-click changes do not reset the active G6 repeat interval");
+        second.Ready.TrySetResult(); var third = await delay.Next();
+        check(sink.Commands.Count == 3, "G6 continues its existing cadence after right-click changes");
+        Report(right); third.Ready.TrySetResult(); await Task.Delay(15);
+        check(third.Cancellation.IsCancellationRequested && sink.Commands.Count == 3 && sink.Commands.All(c => c.Cancellation.IsCancellationRequested), "G6 key-up stops timed and queued clicks while right-click remains held");
+    }
+    private sealed class SteppedDelay : IRepeatDelay
+    {
+        public sealed record Request(TaskCompletionSource Ready, CancellationToken Cancellation);
+        private readonly ConcurrentQueue<Request> pending = new();
+        private readonly SemaphoreSlim available = new(0);
+        public Task Wait(TimeSpan interval, CancellationToken cancellation)
+        {
+            var request = new Request(new(TaskCreationOptions.RunContinuationsAsynchronously), cancellation);
+            pending.Enqueue(request); available.Release(); return request.Ready.Task.WaitAsync(cancellation);
+        }
+        public async Task<Request> Next()
+        {
+            if (!await available.WaitAsync(TimeSpan.FromSeconds(2)) || !pending.TryDequeue(out var request)) throw new Exception("Expected G6 repeat delay was not requested");
+            return request;
+        }
     }
 }

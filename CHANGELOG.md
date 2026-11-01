@@ -1,5 +1,11 @@
 # Changelog
 
+## G6 with other held mouse buttons
+
+- Fixed G6 recognition while right-click or other buttons are held: the decoder now tests G6's independent state bit instead of comparing the whole button-state report.
+- Replayed the supplied right-only, right+G6, and G6-release-with-right-held reports. Added both press orders, right-button changes without repeat restart, independent release, malformed frames, and continuous-repeat regression tests.
+- Existing source/header restrictions and disconnect/emergency cancellation remain in place. Saved bindings/timing need no changes and board firmware is unchanged.
+
 ## Captured G6 recording and clearer auto-click controls
 
 - Added a named/recordable C547 G6 HID trigger matching the supplied 20-byte press/release pair, with exact source/header checks, duplicate suppression, release/removal cancellation, and conservative release on unknown states. G7/other layouts are not inferred.
