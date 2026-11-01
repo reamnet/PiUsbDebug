@@ -10,6 +10,7 @@
 | COM number changes | Expected after bootloader/reset or reconnect. Pairing uses the EEPROM ID; last COM number is only an editor hint. |
 | Waiting for remembered ID | Reconnect the original board, or explicitly select and Connect a replacement. No silent fallback to a different board occurs. |
 | Multiple matching boards | Disconnect duplicates or explicitly choose the intended port. EEPROM copies can duplicate IDs; clear pairing on the intended duplicate using the deliberate firmware recovery procedure. |
+| Board clicks rises but Windows receives no click after reconnect | Counter means firmware outputs started, not HID receipt. Exit, unplug/replug, wait for enumeration, Refresh and reconnect. Check the additional HID mouse in Device Manager. A Windows reboot resolved this symptom on the user's PC; the exact cause was not established. See [setup/reconnect guide](setup.md#test-after-upload-or-reconnect). |
 | End appears but does not click | Apply edits, enable mappings, check verified connection, inspect firmware errors/overflow, test left click, and test in an ordinary Windows application. |
 | G HUB key not visible | Confirm the assignment sends End, check Last key. Windows integrity/session restrictions may hide injected events; ordinary user mode cannot observe secure desktops. Avoid elevating apps unnecessarily. |
 | Works in Notepad but not another app | Compatibility varies. This project has no application-protection bypass. |

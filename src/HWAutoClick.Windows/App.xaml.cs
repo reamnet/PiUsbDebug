@@ -8,6 +8,15 @@ public partial class App : Application
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        if (System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceNames().Contains(SetupWindow.PayloadResource) &&
+            (e.Args.Contains("--setup") || System.IO.Path.GetFileNameWithoutExtension(Environment.ProcessPath)?.StartsWith("HWAutoClick-Setup", StringComparison.OrdinalIgnoreCase) == true ||
+             !System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "programmer", "manifest.json"))))
+        {
+            mutex = new Mutex(true, @"Local\HWAutoClick.Setup", out bool firstSetup);
+            if (!firstSetup) { MessageBox.Show("HWAutoClick setup is already open.", "Setup"); Shutdown(); return; }
+            var setup = new SetupWindow(); MainWindow = setup;
+            setup.Closed += (_, _) => Shutdown(); setup.Show(); return;
+        }
         mutex = new Mutex(true, @"Local\HWAutoClick.SingleInstance", out bool first);
         showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\HWAutoClick.Show");
         if (!first) { showEvent.Set(); Shutdown(); return; }

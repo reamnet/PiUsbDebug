@@ -1,10 +1,12 @@
 # Upload firmware to a Pro Micro
 
+**Guided option:** the [all-in-one setup/programmer](setup.md) bundles firmware and AVRDUDE and can program a factory-bootloader board without Arduino IDE. The installed app's **Firmware setup** button opens the programmer when the programmer-enabled package is present. The IDE/CLI procedure below remains available.
+
 Use an **ATmega32U4, 5V, 16MHz** Pro Micro and a data-capable USB cable. This firmware requires its native USB controller. A board with only a USB-to-UART bridge (classic Uno/Nano) cannot run it. No pins or external components are needed.
 
-## Updating for pull-down
+## Updating for F24 or pull-down
 
-This release uses **firmware 1.1.0**. Existing 1.0.0 firmware can still click, but cannot move the cursor. Use the same deliberate upload procedure below once, then reconnect and confirm the GUI reports 1.1.0. Normal uploads preserve the paired EEPROM ID. The new speed, variation, and toggle controls are in the Windows EXE.
+This release uses **firmware 1.2.0**, adding a USB keyboard report for F24 while retaining mouse and serial functions. Board F24 requires 1.2.0 or newer; software F24 in the app needs no firmware update. Existing 1.1.0 firmware still supports mouse clicks and movement, and 1.0.0 supports clicks. Use the same deliberate upload procedure below, then reconnect and confirm the GUI reports 1.2.0. Normal uploads preserve the paired EEPROM ID. Windows may enumerate an additional HID keyboard collection; no custom driver is required. Keep the new F24Keyboard.h alongside the sketch and Protocol.h.
 
 ## Arduino IDE 2 procedure
 

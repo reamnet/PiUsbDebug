@@ -11,3 +11,5 @@ The firmware build links these upstream components; source/license notices remai
 - **.NET 10 runtime and System.IO.Ports**, .NET Foundation: https://github.com/dotnet/runtime , MIT license and bundled third-party notices. The self-contained Windows build includes Microsoft runtime notices in the executable bundle.
 
 The distributed firmware directory contains all original sketch sources. For corresponding linked firmware sources, include `firmware-dependencies` in the release, plus `HWAutoClick.elf` and build instructions in `docs/validation.md`. Core, HID/EEPROM, Mouse and Pro Micro variant sources and their notices are included there so the firmware can be rebuilt/relinked after changes. Do not remove those notices in derivative distributions. No Interception code or DLL is used.
+
+- **AVRDUDE 8.3**, AVRDUDE contributors: https://github.com/avrdudes/avrdude/releases/tag/v8.3 . The optional bundled Windows programmer is GPL-2.0-or-later. Its COPYING notice, official release URL, checksum provenance, and corresponding source-tag archive (including build/dependency instructions) are in `programmer/`. Signature and flash read-back verification are retained.

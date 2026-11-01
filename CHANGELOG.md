@@ -1,5 +1,22 @@
 # Changelog
 
+## All-in-one setup and board programmer
+
+- Added a self-contained offline Windows setup EXE, per-user install and Start menu shortcut, preservation of settings/previous application files, and launch control.
+- Added an explicit-port ATmega32U4 programmer to setup and the app: automatic 1200-baud reset/matching bootloader-port detection and manual bootloader recovery.
+- Bundled checksum-verified official AVRDUDE 8.3, corresponding source/notices, and firmware 1.2.0. Chip-signature and read-back verification remain enabled; EEPROM/fuses/bootloader are not programmed.
+- Added tests for staged installation, archive extraction, HEX validation, bootloader selection, and upload arguments. Windows/native flashing and physical acceptance remain unrun in the cloud.
+
+## 1.2.0 — F24 key output
+
+- Added F24 (software) and F24 (board) binding actions without changing existing action values or saved settings.
+- Added a built-in F24 helper with immediate send, five-second recording countdown, output selection, and cancellation for G HUB macro recording.
+- Software mode uses tagged Windows keyboard down/up events and requires no board. The app excludes its own software output from mapping/toggle execution.
+- Firmware 1.2.0 adds a separate USB keyboard report for F24 (usage 0x73), timed release, bounded queuing, and emergency/disconnect/lease release. Mouse and serial functions and EEPROM pairing remain intact.
+- Older firmware is rejected for board F24 with an update notice; no automatic reflashing or silent software fallback occurs.
+
+Validation: Linux cross-build, host behavior/native-input-pair checks, firmware simulation, and AVR compilation. Windows/G HUB recording, UI countdown, and physical USB keyboard enumeration/delivery require on-device acceptance and remain unrun here.
+
 ## 1.1.0 — Initial project delivery
 
 - Added a self-contained Windows 10/11 x64 WPF application and ATmega32U4 Pro Micro 5V/16MHz firmware.

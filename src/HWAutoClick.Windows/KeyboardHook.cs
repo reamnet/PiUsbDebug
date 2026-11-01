@@ -82,6 +82,8 @@ internal sealed class KeyboardHook : IDisposable
                     }
                     else
                     {
+                        // Do not feed this app's software output back into its own bindings/toggle.
+                        if (k.Extra == SoftwareKeyboard.InputTag) return CallNextHookEx(hook, code, message, data);
                         bool wasArmed = pullDown.Armed;
                         if (!pullDown.ToggleKey((int)k.Vk, down)) engine.Key((int)k.Vk, down, timestamp);
                         else if (wasArmed != pullDown.Armed) PullDownToggled?.Invoke(pullDown.Armed);

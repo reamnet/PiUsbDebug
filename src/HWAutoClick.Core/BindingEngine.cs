@@ -2,7 +2,7 @@ using System.Diagnostics;
 namespace HWAutoClick.Core;
 
 /// <summary>The hook only updates small state and enqueues value-type commands; serial I/O has its own worker.</summary>
-public sealed class BindingEngine(ICommandSink sink) : IDisposable
+public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = null) : IDisposable
 {
     private readonly object gate = new();
     private readonly HashSet<int> downKeys = new();
@@ -42,6 +42,7 @@ public sealed class BindingEngine(ICommandSink sink) : IDisposable
             var b = Array.Find(bindings, b => b.Trigger == key);
             if (b is null) return;
             if (timestamp == 0) timestamp = Stopwatch.GetTimestamp();
+            if (b.Action == MouseAction.SoftwareF24) { keyboard?.TapF24(); return; }
             if (b.Action == MouseAction.ReleaseAll) { StopLocked(); enabled = true; return; }
             if (HoldMask(b.Action) is byte held)
             {
@@ -49,7 +50,7 @@ public sealed class BindingEngine(ICommandSink sink) : IDisposable
                 if (owners > 0 || sink.TrySend(new((byte)'D', held, timestamp))) { holdOwners[held] = owners + 1; heldKeys[key] = held; }
                 return;
             }
-            byte op = b.Action switch { MouseAction.RightClick or MouseAction.RepeatRight => (byte)'R', MouseAction.MiddleClick => (byte)'M', _ => (byte)'C' };
+            byte op = b.Action switch { MouseAction.RightClick or MouseAction.RepeatRight => (byte)'R', MouseAction.MiddleClick => (byte)'M', MouseAction.BoardF24 => (byte)'F', _ => (byte)'C' };
             if (!sink.TrySend(new(op, duration, timestamp))) return;
             if (b.Action is MouseAction.RepeatLeft or MouseAction.RepeatRight)
             {

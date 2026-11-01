@@ -52,6 +52,8 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
     public bool TrySend(Command command)
     {
         if (!connected) { log.Drop(); return false; }
+        if (command.Op == 'F' && Identity?.SupportsF24 != true)
+        { log.Drop(); log.Write("F24 board output needs firmware 1.2.0 or newer. Use software F24 or update firmware."); return false; }
         int epoch = Volatile.Read(ref generation);
         if (Interlocked.Increment(ref queued) > 128) { Interlocked.Decrement(ref queued); log.Drop(); EmergencyStop(); return false; }
         queue.Enqueue((command, epoch)); wake.Set(); return true;

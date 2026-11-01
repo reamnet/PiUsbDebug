@@ -2,7 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace HWAutoClick.Core;
-public enum MouseAction { LeftClick, RightClick, MiddleClick, HoldLeft, HoldRight, HoldMiddle, ReleaseAll, RepeatLeft, RepeatRight }
+public enum MouseAction { LeftClick, RightClick, MiddleClick, HoldLeft, HoldRight, HoldMiddle, ReleaseAll, RepeatLeft, RepeatRight, SoftwareF24, BoardF24 }
 public sealed class KeyBinding
 {
     public int Trigger { get; set; } = 0x23;
@@ -69,6 +69,10 @@ public sealed class Settings
                 throw new InvalidDataException("Enabled bindings must have different trigger keys.");
             if (p.Bindings.Any(b => b.Enabled && b.Trigger == PullDown.ToggleKey))
                 throw new InvalidDataException("The pull-down toggle key cannot also be an enabled click binding.");
+            if (p.Bindings.Any(b => b.Enabled && (b.Action is MouseAction.SoftwareF24 or MouseAction.BoardF24) && b.Trigger == 0x87))
+                throw new InvalidDataException("Use a trigger other than F24 for an F24 output action to prevent feedback.");
+            if (PullDown.ToggleKey == 0x87 && p.Bindings.Any(b => b.Enabled && b.Action == MouseAction.BoardF24))
+                throw new InvalidDataException("Choose a pull-down toggle other than F24 when using F24 board output.");
         }
     }
 }

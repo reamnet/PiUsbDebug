@@ -2,6 +2,7 @@
 """Cross-platform release builder. Never flashes firmware. Requires .NET 10; optional AVR paths build and bundle matching firmware sources."""
 import argparse
 import hashlib
+import json
 import pathlib
 import shutil
 import subprocess
@@ -14,6 +15,7 @@ p.add_argument('--avr-tool-bin', type=pathlib.Path)
 p.add_argument('--avr-core', type=pathlib.Path)
 p.add_argument('--variant', type=pathlib.Path)
 p.add_argument('--mouse', type=pathlib.Path)
+p.add_argument('--programmer', type=pathlib.Path, help='Verified AVRDUDE directory from prepare-programmer.py')
 a = p.parse_args()
 root = pathlib.Path(__file__).resolve().parents[1]
 def run(*args): subprocess.run([str(x) for x in args], cwd=root, check=True)
@@ -44,6 +46,14 @@ if all(paths):
     (out/'scripts').mkdir(exist_ok=True)
     shutil.copy2(root/'scripts/build-firmware-local.py', out/'scripts/build-firmware-local.py')
     (out/'build-firmware-local.py').unlink()
+if a.programmer:
+    if not all(paths): p.error('Programmer packaging requires matching firmware binaries and sources (all four AVR paths)')
+    for name in ('avrdude.exe', 'avrdude.conf', 'COPYING.avrdude', 'avrdude-8.3-source.tar.gz'):
+        if not (a.programmer/name).is_file(): p.error(f'Missing programmer dependency: {name}')
+    shutil.copytree(a.programmer, out/'programmer')
+    manifest = {'firmwareVersion': '1.2.0', 'firmwareSha256': hashlib.file_digest((out/'HWAutoClick.hex').open('rb'), 'sha256').hexdigest(),
+        'toolHashes': {name: hashlib.file_digest((out/'programmer'/name).open('rb'), 'sha256').hexdigest() for name in ('avrdude.exe', 'avrdude.conf')}}
+    (out/'programmer/manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
 # PublishSingleFile may embed runtime notices. Also ship the installed runtime pack's standalone notices.
 nuget = pathlib.Path(__import__('os').environ.get('NUGET_PACKAGES', str(pathlib.Path.home()/'.nuget/packages')))
 for component in ('microsoft.netcore.app.runtime.win-x64', 'microsoft.windowsdesktop.app.runtime.win-x64'):

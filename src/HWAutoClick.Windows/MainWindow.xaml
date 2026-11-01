@@ -1,6 +1,6 @@
 <Window x:Class="HWAutoClick.Windows.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="HWAutoClick · USB mouse controller" Width="1060" Height="820" MinWidth="880" MinHeight="650" Closing="OnClosing" StateChanged="OnStateChanged">
  <ScrollViewer VerticalScrollBarVisibility="Auto"><StackPanel Margin="28">
-  <DockPanel><StackPanel><TextBlock Text="HWAutoClick" FontSize="30" FontWeight="SemiBold"/><TextBlock Text="Keyboard → Pro Micro → USB mouse" Foreground="#9CACC3"/></StackPanel><Button DockPanel.Dock="Right" HorizontalAlignment="Right" Content="Emergency stop · Ctrl+Alt+F12" Click="EmergencyClick"/></DockPanel>
+  <DockPanel><StackPanel><TextBlock Text="HWAutoClick" FontSize="30" FontWeight="SemiBold"/><TextBlock Text="Keyboard → USB mouse / F24 key" Foreground="#9CACC3"/></StackPanel><Button DockPanel.Dock="Right" HorizontalAlignment="Right" Content="Emergency stop · Ctrl+Alt+F12" Click="EmergencyClick"/></DockPanel>
   <Border Background="{StaticResource Panel}" CornerRadius="10" Padding="18" Margin="0,20,0,12"><StackPanel>
    <TextBlock Text="BOARD CONNECTION" FontWeight="SemiBold" Foreground="#8FC4FF"/>
    <TextBlock x:Name="ConnectionText" Margin="0,8" Text="Finding board…"/>
@@ -14,12 +14,19 @@
     <DataGrid.Columns>
      <DataGridCheckBoxColumn Header="On" Binding="{Binding Enabled}" Width="45"/>
      <DataGridComboBoxColumn x:Name="KeyColumn" Header="Trigger" SelectedValueBinding="{Binding Trigger}" SelectedValuePath="Code" DisplayMemberPath="Name" Width="*"/>
-     <DataGridComboBoxColumn x:Name="ActionColumn" Header="Mouse action" SelectedItemBinding="{Binding Action}" Width="*"/>
+     <DataGridComboBoxColumn x:Name="ActionColumn" Header="Mouse / key action" SelectedValueBinding="{Binding Action}" SelectedValuePath="Value" DisplayMemberPath="Name" Width="*"/>
      <DataGridTextColumn Header="CPS (repeat only)" Binding="{Binding Cps}" Width="150"/>
     </DataGrid.Columns>
    </DataGrid>
    <WrapPanel><Button Content="Add binding" Click="AddBindingClick"/><Button Content="Remove selected" Click="RemoveBindingClick"/><Button x:Name="RecordButton" Content="Record trigger" Click="RecordClick"/><TextBlock Text="Click duration (ms)" VerticalAlignment="Center" Margin="12,0,8,0"/><TextBox x:Name="DurationBox" Width="70"/></WrapPanel>
    <TextBlock Text="Edits take effect with Apply. Single clicks are timed on the board. Hold actions release on key-up; firmware limits a continuous hold to 30 seconds." FontSize="12" Foreground="#9CACC3"/>
+  </StackPanel></Border>
+  <Border Background="{StaticResource Panel}" CornerRadius="10" Padding="18" Margin="0,0,0,12"><StackPanel>
+   <TextBlock Text="F24 KEY · G HUB MACRO HELPER" Foreground="#8FC4FF" FontWeight="SemiBold"/>
+   <WrapPanel><ComboBox x:Name="F24Mode" SelectedIndex="0" Width="230"><ComboBoxItem Content="Software (no board needed)"/><ComboBoxItem Content="Board (firmware 1.2.0+)"/></ComboBox><Button Content="Send F24 now" Click="TestF24Click"/><Button Content="Send F24 in 5 seconds" Click="ScheduleF24Click"/><Button Content="Cancel" Click="CancelF24Click"/></WrapPanel>
+   <TextBlock x:Name="F24Status" Margin="0,6" Text="Choose an output, schedule F24, then start a No Repeat macro recording in G HUB." Foreground="#9CACC3"/>
+   <TextBlock x:Name="F24BoardStatus" Margin="0,0,0,6" Foreground="#9CACC3"/>
+   <TextBlock Text="Sends one F24 press and release even with mappings disabled. If G HUB ignores software keys, use board mode after updating firmware. For key-triggered output, choose F24 (software) or F24 (board) in the action list, then Apply and enable mappings." FontSize="12" Foreground="#9CACC3"/>
   </StackPanel></Border>
   <Border Background="{StaticResource Panel}" CornerRadius="10" Padding="18" Margin="0,0,0,12"><StackPanel>
    <TextBlock Text="PULL-DOWN · PHYSICAL LEFT + RIGHT" Foreground="#8FC4FF" FontWeight="SemiBold"/>

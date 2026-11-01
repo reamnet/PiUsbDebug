@@ -24,6 +24,7 @@ Standard CRC test: ASCII `123456789` → `F4`. Default left click: `A5 43 05 00 
 | `C` | 1–1000 ms, or 0 for firmware default | Enqueue one left click |
 | `R` | same | Enqueue one right click |
 | `M` | same | Enqueue one middle click |
+| `F` (firmware 1.2.0+) | same | Enqueue one F24 keyboard tap; HID report ID 2, Keyboard/Keypad usage 0x73, followed by an empty keyboard report at the release deadline |
 | `V` (firmware 1.1.0+) | low byte = signed relative X (-127…127), high byte = relative Y (0…127) | Send exactly one relative movement report, preserving button state; no movement queue or autonomous repeat |
 | `T` | 1–1000 ms | Set default duration, initially 5; Windows normally sends explicit duration per click |
 | `D` | 1=left, 2=right, 4=middle | Hold a button; duplicate down is idempotent |
@@ -34,10 +35,10 @@ Only `?`, `P`, `Q`, `K`, `X` are processed before pairing/arming as applicable. 
 Identity response is bounded ASCII terminated by CRLF:
 
 ```text
-HWAC/1|1.1.0|1234ABCD|42|0|0|1
+HWAC/1|1.2.0|1234ABCD|42|0|0|1
 ```
 
-Fields: protocol, firmware version, eight-digit hexadecimal EEPROM ID, clicks **started**, parser/command errors, click queue overflows, armed flag 0/1. A new board reports ID 00000000. Statistics reset on MCU reset and counters can wrap. A complete handshake checks the ID before output, sends X, and verifies armed status. The app polls health once per second and sends K at least every 250 ms while connected. Missing health for 3 seconds or an unarmed/changed identity closes and retries the connection. An EEPROM ID may be duplicated if manually cloned; multiple automatic matches are rejected.
+Fields: protocol, firmware version, eight-digit hexadecimal EEPROM ID, clicks **started** (including F24 taps since 1.2.0), parser/command errors, click queue overflows, armed flag 0/1. A new board reports ID 00000000. Statistics reset on MCU reset and counters can wrap. A complete handshake checks the ID before output, sends X, and verifies armed status. The app polls health once per second and sends K at least every 250 ms while connected. Missing health for 3 seconds or an unarmed/changed identity closes and retries the connection. An EEPROM ID may be duplicated if manually cloned; multiple automatic matches are rejected.
 
 The firmware's main loop parses at most 32 bytes per iteration, checks release timers between frames, and has a 16-entry FIFO in addition to one active click. First mouse-down has no scheduled pre-delay. Clicks are serialized; at least a 1 ms gap separates a release from a following queued press to avoid collapsed reports. A hold can take ownership of an already active click without another down edge. A queued click targeting a manually held button waits for its release. X clears everything. The default case handles one click with an immediate down and a timed up; rapid bursts may queue and accumulate delay. Overflow is counted, not silently disguised as success.
 
@@ -50,3 +51,10 @@ No normal click acknowledgment is sent. Host transmitted/dropped counters, firmw
 The frame format and protocol identifier remain v1. Firmware 1.1.0 adds V; older firmware rejects the command, so the app checks the advertised firmware version before allowing motion. Example signed vector X=-3, Y=+7 has argument bytes `FD 07`; the usual frame CRC applies. Byte `80` is invalid for X; negative signed Y is rejected. The firmware does not calculate random variation, infer physical mouse state, or create a continuing motion loop. It simply sends the single bounded relative HID report requested by the verified host.
 
 The Windows controller uses raw button edges from one physical mouse, excluding serial-board USB identities. Movement bypasses the normal FIFO: only the most recent pending vector survives until the serial worker takes it. Release, toggle-off, Apply, master Disable, device removal, disconnect, and emergency stop clear pending motion. A report already being written or delivered cannot be withdrawn. Motion workers halt on an input-pump heartbeat older than 500 ms or a scheduler gap longer than 100 ms; no catch-up distance is accumulated. Stop/re-enable requires a new physical button chord.
+
+
+## F24 keyboard output (firmware 1.2.0+)
+
+The F opcode uses the existing five-byte frame and shared 16-entry timed-output FIFO. Argument zero uses the default duration; explicit durations are 1–1000 ms. Keyboard report ID 2 is separate from Mouse report ID 1. Its eight-byte payload has zero modifiers/reserved byte, F24 usage 0x73 in the first key slot, and zero remaining slots. An all-zero payload releases the key. A tap does not change mouse-button state. The normal release gap, overflow counting, arming, CRC checks, X cancellation, CDC/USB disconnect handling, and communication lease apply to keyboard output too. The host requires advertised firmware 1.2.0 or newer before queuing F; older boards continue to support their existing operations.
+
+Software F24 is a Windows input operation, not a serial opcode: the app submits a VK_F24 (0x87) down/up pair through SendInput, marked so its own mapping/toggle logic ignores that output. It does not require a board. A successful native submission is not an acknowledgment from G HUB or the focused application.

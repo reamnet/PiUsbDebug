@@ -4,14 +4,16 @@ These archives are uploaded directly to the repository. They are not GitHub Rele
 
 | Download | Contents |
 |---|---|
-| [Windows x64 package](HWAutoClick-win-x64.zip?raw=true) | Self-contained EXE, firmware 1.1.0 source/HEX/ELF, corresponding firmware dependency sources, setup guides, sample settings, install/uninstall scripts |
+| [All-in-one Windows setup](HWAutoClick-Setup.exe?raw=true) | Self-contained app installer/controller, board programmer, firmware/runtime/offline dependencies; [guide](../docs/setup.md) |
+| [Setup SHA-256](HWAutoClick-Setup.exe.sha256) | Checksum for the setup EXE |
+| [Windows x64 package](HWAutoClick-win-x64.zip?raw=true) | Self-contained EXE, firmware 1.2.0 source/HEX/ELF, corresponding firmware dependency sources, AVRDUDE programmer, setup guides, sample settings, install/uninstall scripts |
 | [Source-only archive](HWAutoClick-source.zip?raw=true) | Application/firmware source, tests, documentation, and build scripts; excludes binaries and build caches |
 | [Windows SHA-256](HWAutoClick-win-x64.zip.sha256) | Checksum for the Windows package |
 | [Source SHA-256](HWAutoClick-source.zip.sha256) | Checksum for the source archive |
 
-Extract the entire Windows ZIP before launching `HWAutoClick.exe`. See the [user guide](../docs/user-guide.md) and [firmware upload guide](../docs/firmware-setup.md). The Pro Micro requires a deliberate firmware upload once; no board is flashed automatically. The app is unsigned.
+Extract the entire Windows ZIP before launching `HWAutoClick.exe`. See the [user guide](../docs/user-guide.md) and [firmware upload guide](../docs/firmware-setup.md). The Pro Micro requires a deliberate firmware upload once; no board is flashed automatically. The app is unsigned. Software F24 works without reflashing; board F24 needs the included 1.2.0 firmware. Use the built-in five-second F24 helper to record a G HUB macro. Windows/G HUB capture and physical F24 delivery remain unrun in the cloud.
 
-Build validation: 50 host checks and 39 firmware simulations passed; Windows cross-build and actual AVR compile passed. Physical board and Windows UI/USB acceptance tests remain unrun. No claim of zero latency or universal application compatibility is made.
+Build validation: 93 host checks and 55 firmware simulations passed; Windows cross-build and actual AVR compile passed. Physical board and Windows UI/USB acceptance tests remain unrun. No claim of zero latency or universal application compatibility is made.
 
 Verify a downloaded ZIP in PowerShell:
 

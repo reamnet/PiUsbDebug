@@ -18,15 +18,20 @@ public partial class MainWindow : Window
     private readonly Diagnostics log = new();
     private readonly SerialConnection connection;
     private readonly BindingEngine engine;
+    private readonly SoftwareKeyboard keyboard;
     private readonly PullDownEngine pullDown;
     private readonly KeyboardHook hook;
     private readonly Forms.NotifyIcon tray;
     private readonly DispatcherTimer timer;
+    private readonly DispatcherTimer f24Timer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private int f24Generation, scheduledF24Generation, f24Seconds;
+    private bool scheduledBoardF24;
     private bool loading, exiting;
     private KeyBinding? recordingBinding;
     private SerialDevice[] lastDevices = [];
     public bool StartHidden => settings.StartMinimized;
     private sealed record KeyChoice(int Code, string Name);
+    private sealed record ActionChoice(MouseAction Value, string Name);
     private static readonly KeyChoice[] Keys = Enumerable.Range(8, 247).Where(v => v != 0x7B)
         .Select(v => new KeyChoice(v, KeyInterop.KeyFromVirtualKey(v).ToString()))
         .Where(k => k.Name != "None").DistinctBy(k => k.Name).OrderBy(k => k.Name).ToArray();
@@ -47,12 +52,13 @@ public partial class MainWindow : Window
         log.Enabled = settings.DebugLogging;
         connection = new(log);
         connection.Settings(false, settings.DeviceId); // Startup delay applies before discovery.
-        engine = new(connection);
+        keyboard = new(log);
+        engine = new(connection, keyboard);
         pullDown = new(connection);
         bool enabledAtStartup = settings.Enabled; settings.Enabled = false; pullDown.Configure(settings); settings.Enabled = enabledAtStartup;
         connection.ConnectionLost += StopOutputs;
         hook = new(engine, pullDown, connection.IsBoardMouse, log);
-        hook.Emergency += () => Dispatcher.BeginInvoke(EmergencyStop);
+        hook.Emergency += () => { Interlocked.Increment(ref f24Generation); Dispatcher.BeginInvoke(EmergencyStop); };
         hook.PullDownToggled += armed => Dispatcher.BeginInvoke(() =>
         {
             if (exiting) return;
@@ -68,7 +74,10 @@ public partial class MainWindow : Window
             catch (Exception e) { Notice.Text = e.Message; }
         });
         KeyColumn.ItemsSource = Keys;
-        ActionColumn.ItemsSource = Enum.GetValues<MouseAction>();
+        ActionColumn.ItemsSource = Enum.GetValues<MouseAction>().Select(a => new ActionChoice(a, a switch
+        {
+            MouseAction.SoftwareF24 => "F24 (software)", MouseAction.BoardF24 => "F24 (board)", _ => a.ToString()
+        })).ToArray();
         PullHotkey.ItemsSource = Keys;
         LoadControls();
         Notice.Text = problem ?? "Flash the board using Firmware setup. Enable mappings when you are ready.";
@@ -83,6 +92,13 @@ public partial class MainWindow : Window
         tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => Dispatcher.Invoke(OpenSettings);
         timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
         timer.Tick += (_, _) => UpdateStatus(); timer.Start();
+        f24Timer.Tick += (_, _) =>
+        {
+            if (scheduledF24Generation != Volatile.Read(ref f24Generation) || exiting)
+            { f24Timer.Stop(); F24Status.Text = "Scheduled F24 canceled."; return; }
+            if (--f24Seconds > 0) { F24Status.Text = $"F24 in {f24Seconds} seconds — start recording in G HUB."; return; }
+            f24Timer.Stop(); SendF24(scheduledBoardF24);
+        };
         _ = StartAsync(startup);
     }
     private async Task StartAsync(bool startup)
@@ -105,8 +121,8 @@ public partial class MainWindow : Window
         PullSpeed.Text = settings.PullDown.CountsPerSecond.ToString(); PullVariation.Text = settings.PullDown.SpeedVariationPercent.ToString(); PullAngle.Text = settings.PullDown.AngleVariationDegrees.ToString();
         loading = false;
     }
-    private void StopOutputs() { engine.Stop(); pullDown.Stop(); }
-    private void ApplyOutputs() { engine.Configure(settings); pullDown.Configure(settings); }
+    private void StopOutputs() { Interlocked.Increment(ref f24Generation); engine.Stop(); pullDown.Stop(); }
+    private void ApplyOutputs() { Interlocked.Increment(ref f24Generation); engine.Configure(settings); pullDown.Configure(settings); }
     private bool ReadControls()
     {
         if (!Bindings.CommitEdit(DataGridEditingUnit.Cell, true) || !Bindings.CommitEdit(DataGridEditingUnit.Row, true))
@@ -165,6 +181,9 @@ public partial class MainWindow : Window
     private void UpdateStatus()
     {
         ConnectionText.Text = connection.Status;
+        F24BoardStatus.Text = connection.Connected && connection.Identity?.SupportsF24 == true
+            ? "Board F24 ready (firmware 1.2.0+)."
+            : "Board F24 needs a connection with firmware 1.2.0+. Software F24 needs no board or firmware update.";
         PullStatus.Text = !connection.Connected ? "Pull-down: waiting for a board connection." :
             connection.Identity?.SupportsMotion != true ? "Pull-down needs firmware 1.1.0 or newer. Use Firmware setup to upload this release." :
             !connection.MotionReady ? "Pull-down paused: board USB identity unavailable. Refresh devices to identify its HID output safely." :
@@ -197,6 +216,35 @@ public partial class MainWindow : Window
     }
     private void TestLeftClick(object sender, RoutedEventArgs e) => Test('C');
     private void TestRightClick(object sender, RoutedEventArgs e) => Test('R');
+    private bool CanSendF24(bool board)
+    {
+        if (!board || connection.Connected && connection.Identity?.SupportsF24 == true) return true;
+        F24Status.Text = "Board F24 needs a connected board with firmware 1.2.0+. Software mode works without reflashing.";
+        return false;
+    }
+    private void SendF24(bool board)
+    {
+        if (!CanSendF24(board)) return;
+        if (board && (!int.TryParse(DurationBox.Text, out int duration) || duration is < 1 or > 1000))
+        { F24Status.Text = "Click duration must be 1–1000 ms."; return; }
+        bool sent = board
+            ? connection.TrySend(new((byte)'F', ushort.Parse(DurationBox.Text), Stopwatch.GetTimestamp()))
+            : keyboard.TapF24();
+        F24Status.Text = sent ? board ? "F24 queued on the board." : "Software F24 press/release sent." : "F24 could not be sent. See Diagnostics.";
+    }
+    private void TestF24Click(object sender, RoutedEventArgs e)
+    { CancelF24Click(sender, e); SendF24(F24Mode.SelectedIndex == 1); }
+    private void ScheduleF24Click(object sender, RoutedEventArgs e)
+    {
+        bool board = F24Mode.SelectedIndex == 1;
+        if (!CanSendF24(board)) return;
+        scheduledF24Generation = Interlocked.Increment(ref f24Generation);
+        scheduledBoardF24 = board; f24Seconds = 5;
+        F24Status.Text = "F24 in 5 seconds — start recording in G HUB.";
+        f24Timer.Stop(); f24Timer.Start();
+    }
+    private void CancelF24Click(object sender, RoutedEventArgs e)
+    { Interlocked.Increment(ref f24Generation); f24Timer.Stop(); F24Status.Text = "Scheduled F24 canceled."; }
     private void AddBindingClick(object sender, RoutedEventArgs e)
     {
         settings.Current.Bindings.Add(new() { Enabled = false }); Bindings.Items.Refresh();
@@ -268,6 +316,13 @@ public partial class MainWindow : Window
     }
     private void FirmwareClick(object sender, RoutedEventArgs e)
     {
+        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "programmer", "manifest.json")))
+        {
+            StopOutputs(); settings.Enabled = false; EnabledBox.IsChecked = false; connection.Disconnect();
+            new BoardProgrammerWindow(AppContext.BaseDirectory) { Owner = this }.ShowDialog();
+            Notice.Text = "After programming, Refresh devices and Connect / pair selected. Enable mappings when ready.";
+            return;
+        }
         string file = Path.Combine(AppContext.BaseDirectory, "docs", "firmware-setup.md");
         if (File.Exists(file))
         {
@@ -288,7 +343,7 @@ public partial class MainWindow : Window
     internal void ShutdownServices()
     {
         if (exiting) return;
-        exiting = true; timer?.Stop(); hook?.Dispose(); engine?.Dispose(); pullDown?.Dispose(); connection?.Dispose();
+        exiting = true; Interlocked.Increment(ref f24Generation); f24Timer.Stop(); timer?.Stop(); hook?.Dispose(); engine?.Dispose(); pullDown?.Dispose(); connection?.Dispose();
         if (tray is not null) { tray.Visible = false; tray.Dispose(); }
     }
 }

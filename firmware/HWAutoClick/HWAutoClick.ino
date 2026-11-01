@@ -1,9 +1,12 @@
 #include <Mouse.h>
 #include <EEPROM.h>
 #include "Protocol.h"
+#include "F24Keyboard.h"
 
 // Native USB CDC + HID; 5V/16MHz ATmega32U4 only. No GPIO or external wiring.
 namespace {
+F24Keyboard keyboard;
+const uint8_t F24Key = 8; // Internal queue target; never accepted as a mouse-button mask.
 const uint32_t Magic = 0x48574131UL;
 struct Identity { uint32_t magic; uint32_t id; uint32_t inverse; };
 uint32_t boardId = 0;
@@ -22,12 +25,13 @@ bool armed = false;
 void releaseAll() {
   bool wasHeld = active || manual;
   Mouse.release(MOUSE_LEFT | MOUSE_RIGHT | MOUSE_MIDDLE);
+  if (active == F24Key) keyboard.setPressed(false);
   active = manual = count = head = 0;
   nextStart = micros() + (wasHeld ? 1000 : 0);
 }
 void identify() {
   char id[9]; snprintf(id, sizeof(id), "%08lX", (unsigned long)boardId);
-  Serial.print(F("HWAC/1|1.1.0|")); Serial.print(id); Serial.print('|');
+  Serial.print(F("HWAC/1|1.2.0|")); Serial.print(id); Serial.print('|');
   Serial.print(clicks); Serial.print('|'); Serial.print(errors + parser.errors); Serial.print('|'); Serial.print(overflow); Serial.print('|'); Serial.println(armed ? 1 : 0);
 }
 bool buttonMask(uint16_t value) { return value == 1 || value == 2 || value == 4; }
@@ -63,11 +67,11 @@ void command(uint8_t op, uint16_t value) {
     if (!(active & value)) { Mouse.release(value); nextStart = micros() + 1000; }
     return;
   }
-  if (op == 'C' || op == 'R' || op == 'M') {
+  if (op == 'C' || op == 'R' || op == 'M' || op == 'F') {
     uint16_t duration = value ? value : defaultDuration;
     if (duration < 1 || duration > 1000) { ++errors; return; }
     if (count == 16) { ++overflow; return; }
-    queue[(head + count) % 16] = {(uint8_t)(op == 'C' ? MOUSE_LEFT : op == 'R' ? MOUSE_RIGHT : MOUSE_MIDDLE), duration};
+    queue[(head + count) % 16] = {(uint8_t)(op == 'F' ? F24Key : op == 'C' ? MOUSE_LEFT : op == 'R' ? MOUSE_RIGHT : MOUSE_MIDDLE), duration};
     ++count; return;
   }
   ++errors;
@@ -75,13 +79,16 @@ void command(uint8_t op, uint16_t value) {
 void tick() {
   uint32_t now = micros();
   if (active && (int32_t)(now - deadline) >= 0) {
-    Mouse.release(active); active = 0; nextStart = micros() + 1000; // At least one HID poll between up and another down.
+    if (active == F24Key) keyboard.setPressed(false); else Mouse.release(active);
+    active = 0; nextStart = micros() + 1000; // At least one HID poll between up and another down.
   }
   if (!active && count && (int32_t)(now - nextStart) >= 0) {
     Click click = queue[head];
     if (!(manual & click.button)) {
       head = (head + 1) % 16; --count;
-      active = click.button; Mouse.press(active); ++clicks;
+      active = click.button;
+      if (active == F24Key) keyboard.setPressed(true); else Mouse.press(active);
+      ++clicks;
       deadline = micros() + (uint32_t)click.duration * 1000;
     }
   }

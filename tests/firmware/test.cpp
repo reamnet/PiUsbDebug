@@ -13,10 +13,11 @@ void send(uint8_t op, uint16_t value = 0, bool corrupt = false) {
 void advance(uint32_t us) { fakeUs += us; loop(); }
 int main() {
  setup(); check(Mouse.buttons == 0 && boardId == 0 && !armed, "Safe unpaired startup");
- send('?'); check(Serial.output.find("HWAC/1|1.1.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty(), "Identity never clicks");
+ send('?'); check(Serial.output.find("HWAC/1|1.2.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
  Serial.input.push_back('C'); loop(); check(Mouse.events.empty(), "Unframed noise never clicks");
  send('P', 0x5678); send('Q', 0x1234); check(boardId == 0x12345678 && !armed, "Explicit pairing persists identity without arming");
  send('C', 5); check(Mouse.events.empty(), "Unarmed clicks rejected");
+ send('F', 5); check(HID().reports.empty(), "Unarmed F24 rejected");
  send('X'); send('C', 5, true); check(Mouse.events.empty() && parser.errors == 1, "Corrupt CRC never clicks");
  send('C', 5); check(Mouse.buttons == 1 && Mouse.events.back().time == fakeUs, "Click mouse-down immediately after valid frame");
  advance(4999); check(Mouse.buttons == 1, "Click holds selected duration");
@@ -61,6 +62,33 @@ int main() {
  check(Mouse.movements.size() == reports && !armed, "Expired lease blocks all motion");
  send('X'); send('V', 0x0501); Serial.open = false; loop(); reports = Mouse.movements.size(); send('V', 0x0501);
  check(Mouse.movements.size() == reports, "Disconnected CDC cannot send movement"); Serial.input.clear(); Serial.open = true;
+
+ send('X'); advance(1000);
+ check(!HID().descriptor.empty() && HID().descriptor[7] == 2, "Keyboard descriptor uses a separate report ID from the mouse");
+ size_t keys = HID().reports.size(); send('F', 5, true);
+ check(HID().reports.size() == keys, "Corrupt F24 frame never presses a key");
+ send('F', 1001); check(HID().reports.size() == keys && count == 0, "Invalid F24 duration rejected");
+ send('D', 1); size_t mouseEvents = Mouse.events.size(); send('F', 5);
+ check(HID().f24Down() && HID().reports.back().data == std::vector<uint8_t>({0, 0, 0x73, 0, 0, 0, 0, 0}) && Mouse.events.size() == mouseEvents && Mouse.buttons == 1, "F24 sends keyboard usage 0x73 without changing the held mouse button");
+ advance(4999); check(HID().f24Down(), "F24 holds for its requested duration");
+ advance(1); check(!HID().f24Down() && HID().reports.back().data == std::vector<uint8_t>(8, 0), "F24 releases with an empty keyboard report at its deadline");
+ send('F', 5); check(!HID().f24Down(), "Repeated F24 taps preserve the release gap");
+ advance(1000); check(HID().f24Down(), "Queued F24 begins after the release gap");
+ send('F', 5); send('X'); keys = HID().reports.size(); advance(10000);
+ check(!HID().f24Down() && count == 0 && HID().reports.size() == keys && Mouse.buttons == 0, "Emergency releases F24 and mouse buttons and clears queued keys");
+ send('F', 1000); advance(1001000);
+ check(!HID().f24Down() && !armed, "Lease timeout leaves F24 released and firmware disarmed");
+ keys = HID().reports.size(); send('F', 5);
+ check(HID().reports.size() == keys, "Expired lease rejects F24 until explicit rearm");
+ send('X'); advance(1000); send('F', 1000); Serial.open = false; loop();
+ check(!HID().f24Down() && !armed, "CDC disconnect releases F24"); Serial.open = true;
+ send('X'); advance(1000); send('F', 1000); USBDevice.online = false; loop();
+ check(!HID().f24Down() && !armed, "USB deconfiguration releases F24"); USBDevice.online = true;
+ send('X'); advance(1000); send('F', 5); advance(5000); advance(1000); keys = HID().reports.size(); advance(20000);
+ check(!HID().f24Down() && HID().reports.size() == keys, "F24 never repeats autonomously");
+ for (int i = 0; i < 20; ++i) send('F', 5);
+ check(count == 16 && HID().f24Down(), "F24 uses the bounded click queue");
+ send('X');
 
  Hwac::Parser p; uint8_t op = 0; uint16_t value = 0;
  uint8_t f[] = {0xA5, 'C', 5, 0, 0xCB};

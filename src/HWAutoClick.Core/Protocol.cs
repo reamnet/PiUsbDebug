@@ -44,6 +44,11 @@ public sealed record DeviceIdentity(string Firmware, uint Id, uint Clicks, uint 
     public bool Paired => Id != 0 && Id != uint.MaxValue;
     public string IdText => Id.ToString("X8");
     public bool SupportsMotion => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 1, 0);
+    public bool SupportsF24 => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 2, 0);
+}
+public interface IKeyboardSink
+{
+    bool TapF24();
 }
 public interface IMotionSink
 {

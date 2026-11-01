@@ -6,6 +6,7 @@ This board is a separate USB mouse alongside your existing mouse. It uses the bo
 
 ## Download and documentation
 
+- [All-in-one Windows setup + board programmer](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAutoClick-Setup.exe) · [Setup and fresh-board guide](docs/setup.md)
 - [Download the Windows x64 package](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAutoClick-win-x64.zip)
 - [Download source only](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAutoClick-source.zip)
 - [Checksums and package details](https://github.com/reamnet/HWAutoClick/blob/main/downloads/README.md)
@@ -13,9 +14,11 @@ This board is a separate USB mouse alongside your existing mouse. It uses the bo
 - [Firmware upload guide](docs/firmware-setup.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Build validation and limitations](docs/validation.md) · [Changelog](CHANGELOG.md)
 
-Downloads are stored in the repository's `downloads/` directory. Firmware **1.1.0** is included and must be uploaded deliberately for pull-down support. The EXE includes the settings GUI; no separate launcher configuration is required.
+Downloads are stored in the repository's `downloads/` directory. Firmware **1.2.0** is included and must be uploaded deliberately for board F24 output; pull-down requires 1.1.0 or newer. The EXE includes the settings GUI and F24 recording helper; no separate launcher configuration is required.
 
 ## First use
+
+For guided installation and firmware upload without Arduino IDE, use **HWAutoClick-Setup.exe** and the [setup guide](docs/setup.md). It supports a 5V/16MHz ATmega32U4 Pro Micro with a factory Caterina bootloader; uploading requires explicit board selection and a click on Flash. The portable/Arduino IDE procedure below remains available.
 
 1. Use a **5V/16MHz ATmega32U4 Pro Micro** with a USB **data** cable. Uno, Nano/ATmega328P, and 3.3V/8MHz boards are different targets.
 2. Extract `HWAutoClick-win-x64.zip`. Launch `HWAutoClick.exe`; the .NET runtime is included. Optionally run the supplied `install.ps1` for a per-user Start menu installation. Administrator access is not needed.
@@ -35,6 +38,14 @@ See [Hardware acceptance tests](docs/testing.md) before depending on this for da
 - Apply saves edits; enabling uses the current editor settings. Profiles are alternative binding sets. Switching profiles disables mappings until explicitly enabled. Import/export transfers the full settings file and all profiles. Import starts disabled.
 - Startup is opt-in under the current user's Windows Run key. A single named entry prevents duplicate startup registrations, and a per-session mutex prevents multiple app instances. The configurable logon delay defaults to 30 seconds; it never delays a key-triggered command. Keep the executable at its installed path, or reapply startup settings after moving it.
 - Settings: `%APPDATA%\HWAutoClick\settings.json`, atomically replaced on save. Invalid settings load disabled defaults and are backed up where possible. Board ID is included in export: explicitly Connect a different board on another PC. No administrator elevation or security-setting changes are performed.
+
+## F24 key output and G HUB recording
+
+Choose **F24 (software)** or **F24 (board)** in the **Mouse / key action** dropdown to send a single F24 press/release from a different trigger key. Software mode works without a connected board or firmware update. Board mode needs the included **1.2.0** firmware and uses the Pro Micro's USB keyboard report, alongside its existing USB mouse and CDC serial functions.
+
+For easy G HUB macro recording, use the built-in **F24 key · G HUB macro helper**: select an output, click **Send F24 in 5 seconds**, then switch to G HUB and record a **No Repeat** macro. Save its F24 down/up pair and assign it to a mouse button. If G HUB ignores software input, try board mode after deliberately updating firmware. Recording compatibility needs a Windows/G HUB check; it has not been established in the cloud. See the [F24 walkthrough](docs/user-guide.md#send-f24-and-record-it-in-g-hub).
+
+The helper works with mappings disabled and has immediate send and Cancel buttons. F24-output bindings require **Enable mappings**, the row's **On** checkbox, and **Apply & save**. They cannot use F24 as their own trigger. To use the finished G HUB macro as a mouse-click trigger, bind **F24 → LeftClick** instead.
 
 ## Configurable pull-down (firmware 1.1.0+)
 

@@ -9,6 +9,28 @@ dotnet run --project tests/HWAutoClick.Tests -c Release
 
 On a C++17 development machine: `bash scripts/test-firmware.sh` (or compile `tests/firmware/test.cpp` with `-Itests/firmware/fakes`). These tests include the actual sketch with simulated Arduino APIs. They validate logic, not USB electrical behavior, Windows hooks, CDC buffering, EEPROM durability, or the Arduino core's HID stack. Build the actual AVR firmware separately using the firmware guide.
 
+## Setup/programmer acceptance (Windows + physical board)
+
+1. On Windows x64 without Arduino IDE or .NET installed, run setup offline. Install, launch via Start menu, and verify current-user installation, retained settings, and opt-in startup. Upgrade with a local note file and confirm the previous directory is preserved. A running controller must block upgrade.
+2. Open the programmer from setup and the installed app. No COM port may be selected automatically. Confirm that selecting/changing ports clears the replacement confirmation. The installed app must disconnect and disable mappings before opening it.
+3. Select the verified 5V/16MHz Pro Micro application port, confirm, and Flash. Observe 1200-baud reset and matching bootloader COM detection, signature check, upload and read-back verification, then application USB re-enumeration. Unknown clones must require manual bootloader selection, and multiple matching candidates must block.
+4. Test an already-running bootloader using manual mode, a timed-out bootloader, missing/busy/disconnected port, wrong chip signature, and corrupted firmware/tool manifest. Errors must not claim a successful upload. No force-signature, no-verify, EEPROM/fuse, or bootloader-write option is allowed.
+5. After confirmed upload, Refresh, Connect/pair explicitly, and run mouse/F24/hardware acceptance below. Read-back alone does not establish HID delivery. Confirm setup/controller can coexist after launch and that closing the active programmer during an upload is blocked.
+
+Record PASS/FAIL/UNRUN and Windows/board/COM details. These Windows/physical cases remain unrun in the Linux cloud.
+
+## F24 acceptance (Windows + firmware 1.2.0)
+
+1. With no board connected and mappings disabled, use the helper's software output. Confirm **Send F24 now** delivers F24 down/up in a key-event viewer. Schedule five seconds, switch to G HUB, record a No Repeat macro, and verify F24 is captured (record FAIL if G HUB filters software input).
+2. Cancel the countdown using Cancel, emergency stop, Disable, Apply, profile switch, disconnect, and Exit. No F24 should appear after cancellation. A new countdown must replace the previous one without duplicate delivery. Closing to the tray keeps the app and countdown running.
+3. Create End → F24 (software), enable the row and mappings, Apply, and press/hold End. Verify one F24 tap; release and press for one more. Disable mappings and confirm no F24 output. Generated software F24 must not run this app's F24 bindings or pull-down toggle. Test a blocked/elevated recipient and inspect Diagnostics instead of treating a sent notice as proof of application delivery.
+4. On firmware 1.1.0, board mode must show an update requirement and send no F24 command; existing mouse and movement functions must still work. Software F24 must work without reflashing.
+5. Deliberately upload 1.2.0 to the verified board, reconnect, and confirm the version and HID keyboard collection. If needed, unplug/replug after flashing. Record F24 using the helper's board output in G HUB; confirm HID usage 0x73 down/up and unchanged mouse behavior. Test End → F24 (board), hold suppression, multiple taps, and 5/20/100 ms duration.
+6. While a board F24 tap is active/queued, emergency stop or unplug/close the app. No queued keys should replay on reconnect. Inspect lease timeout and timed release; verify startup/discovery/pairing never generate key-down. Check shared mouse holds survive an ordinary F24 tap.
+7. Save/restart/export/import both actions. Reject an F24 → F24 output binding and an F24 pull-down toggle with board-output bindings. Assign the recorded G HUB macro to the correct mouse profile, configure F24 → LeftClick in the app, and verify a physical mouse-button press produces one board click. No circular F24 output binding should be present.
+
+Record Windows/G HUB version, board, firmware, application build, and PASS/FAIL/UNRUN for each case. Simulated tests and a cross-build do not verify these hardware/GUI behaviors.
+
 ## Windows + 5V/16MHz Pro Micro
 
 Use a harmless click-counter program or a standard application with a visible action; keep important files closed. Record Windows version, board model, core version, firmware version, paired ID, USB hub/cable, app build, hold duration, and whether trigger events are physical or G HUB-generated.

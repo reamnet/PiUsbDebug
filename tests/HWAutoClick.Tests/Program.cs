@@ -132,7 +132,60 @@ try
 }
 finally { File.Delete(migrationPath); }
 
+var keyboardSink = new FakeKeyboard();
+var keyboardBoard = new FakeSink { Accept = false };
+using var keyboardEngine = new BindingEngine(keyboardBoard, keyboardSink);
+keyboardEngine.Configure(Config(new KeyBinding { Action = MouseAction.SoftwareF24 }));
+keyboardEngine.Key(0x23, true); keyboardEngine.Key(0x23, true);
+Check(keyboardSink.Taps == 1 && keyboardBoard.Commands.Count == 0, "Software F24 sends one tap while held and needs no board connection");
+keyboardEngine.Key(0x23, false); keyboardEngine.Key(0x23, true);
+Check(keyboardSink.Taps == 2, "Software F24 sends a new tap after key-up");
+keyboardEngine.Stop(); keyboardEngine.Key(0x23, false); keyboardEngine.Key(0x23, true);
+Check(keyboardSink.Taps == 2, "Disabled mappings suppress software F24");
+keyboardEngine.Key(0x23, false);
+keyboardEngine.Configure(Config(new KeyBinding { Action = MouseAction.BoardF24 }));
+keyboardEngine.Key(0x23, true);
+Check(keyboardSink.Taps == 2 && keyboardBoard.Commands.Count == 0, "Disconnected board F24 does not fall back to software");
+keyboardEngine.Key(0x23, false); keyboardBoard.Accept = true;
+keyboardEngine.Key(0x23, true); keyboardEngine.Key(0x23, true);
+Check(keyboardBoard.Commands.Count == 1 && keyboardBoard.Commands[0].Op == 'F' && keyboardBoard.Commands[0].Value == 5, "Board F24 sends one duration-bearing keyboard command instead of a mouse click");
+keyboardEngine.Key(0x23, false); keyboardEngine.Key(0x23, true);
+Check(keyboardBoard.Commands.Count == 2, "Board F24 accepts a fresh press");
+sink.Clear(); engine.Key(0x23, false); engine.Configure(Config(new KeyBinding { Action = MouseAction.SoftwareF24 })); engine.Key(0x23, true);
+Check(sink.Commands.Count == 0, "Missing software keyboard sink never falls through to a left click");
+Invalid(Config(new KeyBinding { Trigger = 0x87, Action = MouseAction.SoftwareF24 }), "Reject software F24 self-trigger feedback");
+Invalid(Config(new KeyBinding { Trigger = 0x87, Action = MouseAction.BoardF24 }), "Reject board F24 self-trigger feedback");
+Invalid(new Settings { PullDown = new() { ToggleKey = 0x87 }, Profiles = [new() { Bindings = [new() { Action = MouseAction.BoardF24 }] }] }, "Board F24 cannot toggle pull-down through its own output");
+Check(!new DeviceIdentity("1.1.0", 1, 0, 0, 0, true).SupportsF24 && new DeviceIdentity("1.2.0", 1, 0, 0, 0, true).SupportsF24 && !new DeviceIdentity("unknown", 1, 0, 0, 0, true).SupportsF24, "Hardware F24 capability requires firmware 1.2.0 or newer");
+var f24Settings = Config(new KeyBinding { Action = MouseAction.SoftwareF24 }, new KeyBinding { Trigger = 0x24, Action = MouseAction.BoardF24 });
+var f24Roundtrip = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(f24Settings, ConfigStore.Options), ConfigStore.Options)!;
+f24Roundtrip.Validate();
+Check(f24Roundtrip.Current.Bindings.Select(b => b.Action).SequenceEqual(new[] { MouseAction.SoftwareF24, MouseAction.BoardF24 }) && (int)MouseAction.RepeatRight == 8, "F24 actions round-trip without renumbering existing actions");
+
+var nativeCalls = new List<HWAutoClick.Windows.SoftwareKeyboard.Input[]>();
+var software = new HWAutoClick.Windows.SoftwareKeyboard(new Diagnostics(), (count, inputs, size) =>
+{
+ Check(size == 40 && count == inputs.Length && System.Runtime.InteropServices.Marshal.OffsetOf<HWAutoClick.Windows.SoftwareKeyboard.Input>("Data").ToInt32() == 8, "Software keyboard uses the Windows x64 INPUT layout");
+ nativeCalls.Add(inputs); return count;
+});
+Check(software.TapF24() && nativeCalls.Count == 1, "Software keyboard submits down/up in a single native call");
+var nativePair = nativeCalls[0];
+Check(nativePair.Length == 2 && nativePair.All(i => i.Type == 1 && i.Data.Keyboard.Vk == 0x87 && i.Data.Keyboard.Extra == HWAutoClick.Windows.SoftwareKeyboard.InputTag) && nativePair[0].Data.Keyboard.Flags == 0 && nativePair[1].Data.Keyboard.Flags == 2, "Software F24 uses tagged virtual-key down/up events, not mouse events");
+nativeCalls.Clear();
+var partialSoftware = new HWAutoClick.Windows.SoftwareKeyboard(new Diagnostics(), (count, inputs, size) => { nativeCalls.Add(inputs); return nativeCalls.Count == 1 ? 1u : count; });
+Check(!partialSoftware.TapF24() && nativeCalls.Count == 2 && nativeCalls[1].Length == 1 && nativeCalls[1][0].Data.Keyboard.Flags == 2, "A partially delivered software tap retries key-up and reports failure");
+nativeCalls.Clear();
+var blockedSoftware = new HWAutoClick.Windows.SoftwareKeyboard(new Diagnostics(), (count, inputs, size) => { nativeCalls.Add(inputs); return 0; });
+Check(!blockedSoftware.TapF24() && nativeCalls.Count == 1, "Blocked software input reports failure without claiming delivery");
+
+ProgrammingTests.Run(Check);
 Console.WriteLine($"{passed} checks passed.");
+
+sealed class FakeKeyboard : IKeyboardSink
+{
+ public int Taps;
+ public bool TapF24() { Taps++; return true; }
+}
 
 sealed class FakeSink : ICommandSink
 {
