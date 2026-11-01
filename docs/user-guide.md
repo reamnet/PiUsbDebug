@@ -64,6 +64,8 @@ F8 toggles the feature once per press. Turning it back on requires a new mouse-b
 
 Speed is expressed in relative HID counts, not screen pixels. Pointer acceleration, sensitivity, and application behavior affect the visible result. Variation eases between bounded random speed/angle targets. It is not proof of human input and makes no claim about how software classifies a log.
 
+Motion now uses smaller updates targeting 4 ms intervals, with gradual time-based speed/angle variation and capped steps after scheduler delays. This app update needs no firmware reflash. For straight steady pull-down, set both variations to zero; increase them gently if desired. HID reports contain whole counts, so very low speeds still produce individual count steps. Actual pointer distance/smoothness depends on Windows acceleration and application sensitivity.
+
 The app excludes the board's own generated HID events from physical mouse activation. If it cannot determine the board's USB identity, motion stays paused and the status explains why. Two different mice cannot combine one held button each into a trigger.
 
 ## Profiles and saved settings

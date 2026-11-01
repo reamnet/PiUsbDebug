@@ -45,11 +45,7 @@ internal sealed class KeyboardHook : IDisposable
         RawMouseInput? mouse = null;
         try { mouse = new(pullDown, isBoardMouse, log, threadId); Volatile.Write(ref mouseInputAvailable, true); }
         catch (Exception e) { log.Write($"Physical mouse monitoring unavailable; pull-down disabled: {e.Message}"); }
-        using var movement = new Timer(_ =>
-        {
-            try { pullDown.Tick(Stopwatch.GetTimestamp()); }
-            catch (Exception e) { pullDown.Stop(); log.Write($"Pull-down stopped: {e.Message}"); }
-        }, null, 20, 20);
+        using var movement = new MotionScheduler(pullDown, log);
         ready.Set();
         try
         {

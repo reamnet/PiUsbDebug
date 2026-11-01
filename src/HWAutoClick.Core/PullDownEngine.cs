@@ -4,20 +4,26 @@ namespace HWAutoClick.Core;
 /// <summary>Bounded, smooth rate/angle variation with fractional HID-count accumulation. Not a human classifier.</summary>
 public sealed class MotionPattern(Random random)
 {
+    public const int ReportIntervalMilliseconds = 4;
+    public const double MaxStepSeconds = 0.008;
     private double xRemainder, yRemainder, speed = 1, angle, targetSpeed = 1, targetAngle;
-    private int untilTarget;
+    private double untilTarget;
     public void Reset() { xRemainder = yRemainder = angle = targetAngle = 0; speed = targetSpeed = 1; untilTarget = 0; }
     public (sbyte X, sbyte Y) Step(PullDownSettings settings, double seconds)
     {
-        seconds = Math.Clamp(seconds, 0, 0.04); // No catch-up burst after scheduler stalls.
-        if (untilTarget-- <= 0)
+        seconds = Math.Clamp(seconds, 0, MaxStepSeconds); // Drop excess stalled time instead of emitting a large catch-up report.
+        if (seconds == 0) return (0, 0);
+        if (untilTarget <= 0)
         {
             targetSpeed = 1 + (random.NextDouble() * 2 - 1) * settings.SpeedVariationPercent / 100;
             targetAngle = (random.NextDouble() * 2 - 1) * settings.AngleVariationDegrees * Math.PI / 180;
-            untilTarget = 4;
+            untilTarget = 0.4 + random.NextDouble() * 0.6;
         }
-        speed += (targetSpeed - speed) * 0.2;
-        angle += (targetAngle - angle) * 0.2;
+        untilTarget -= seconds;
+        // Time-based easing: raising the report rate must not speed up the variation.
+        double blend = 1 - Math.Exp(-seconds / 0.25);
+        speed += (targetSpeed - speed) * blend;
+        angle += (targetAngle - angle) * blend;
         double distance = settings.CountsPerSecond * speed * seconds;
         xRemainder += Math.Sin(angle) * distance;
         yRemainder += Math.Cos(angle) * distance;

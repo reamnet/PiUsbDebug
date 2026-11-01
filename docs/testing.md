@@ -64,3 +64,8 @@ Start on the ordinary Windows desktop with low speed (30 counts/s), debug loggin
 8. On firmware 1.0.0, click commands must still work and motion must remain gated with an update notice. Upload 1.1.0 and confirm motion becomes available after reconnect.
 
 Record observed button-to-motion timing using appropriate external/USB capture if needed. Bounded random variation is a motion option; do not label it proof of human input or classifier compatibility.
+
+
+## Pull-down smoothness regression (Windows)
+
+With the updated app and existing movement-capable firmware (no reflash), compare 30, 100, and 1000 counts/s with zero variation, then 15% speed / 3 degrees angle. Check Diagnostics for the 4 ms target scheduler and any fallback/error notice. Inspect actual report timing with USB capture if needed; a configured period alone does not prove timing. Confirm smaller steps, gradual variation, immediate stop on either button release, no burst after stalls, and unchanged same-mouse/board-exclusion rules. At low speeds, individual HID counts remain discrete. Run while the settings window is open, minimized to tray, and while the machine is busy. Record the Windows version, settings, pointer acceleration/application sensitivity, and observations. These physical/Windows timing checks remain unrun in the Linux cloud.

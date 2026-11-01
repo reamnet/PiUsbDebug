@@ -70,21 +70,21 @@ Check(frame[1] == 'V' && frame[2] == 253 && frame[3] == 7 && frame[4] == Protoco
 var fixedSettings = new PullDownSettings { CountsPerSecond = 30, SpeedVariationPercent = 0, AngleVariationDegrees = 0 };
 var fixedPattern = new MotionPattern(new Random(123));
 int totalX = 0, totalY = 0;
-for (int i = 0; i < 500; i++) { var v = fixedPattern.Step(fixedSettings, 0.02); totalX += v.X; totalY += v.Y; }
+for (int i = 0; i < 2500; i++) { var v = fixedPattern.Step(fixedSettings, 0.004); totalX += v.X; totalY += v.Y; }
 Check(totalX == 0 && totalY is >= 299 and <= 300, "Fractional movement preserves a slight 30 counts/s rate");
 var variedSettings = new PullDownSettings { CountsPerSecond = 1000, SpeedVariationPercent = 50, AngleVariationDegrees = 15 };
 var variedPattern = new MotionPattern(new Random(456));
-var varied = Enumerable.Range(0, 500).Select(_ => variedPattern.Step(variedSettings, 0.02)).ToArray();
-Check(varied.All(v => v.Y >= 0 && v.Y <= 30 && Math.Abs((int)v.X) <= 8) && varied.Select(v => v.Y).Distinct().Count() > 3 && varied.Any(v => v.X != 0), "Speed and angle variation stay bounded, downward, and nonconstant");
+var varied = Enumerable.Range(0, 2500).Select(_ => variedPattern.Step(variedSettings, 0.004)).ToArray();
+Check(varied.All(v => v.Y >= 0 && v.Y <= 6 && Math.Abs((int)v.X) <= 2) && varied.Select(v => v.Y).Distinct().Count() > 3 && varied.Any(v => v.X != 0), "Speed and angle variation stay bounded, downward, and nonconstant");
 var slowPattern = new MotionPattern(new Random(1));
 var longStep = slowPattern.Step(fixedSettings, 60);
 Check(longStep.Y <= 2, "Scheduler stalls cannot produce a catch-up jump");
 
 var motionSink = new FakeMotion();
 using var pull = new PullDownEngine(motionSink, new Random(42));
-var pullConfig = new Settings { Enabled = true, PullDown = new() { Enabled = true, CountsPerSecond = 100, SpeedVariationPercent = 0, AngleVariationDegrees = 0 } };
+var pullConfig = new Settings { Enabled = true, PullDown = new() { Enabled = true, CountsPerSecond = 500, SpeedVariationPercent = 0, AngleVariationDegrees = 0 } };
 long clock = Stopwatch.GetTimestamp();
-void Pulse(int milliseconds = 20) { clock += Stopwatch.Frequency * milliseconds / 1000; pull.PumpAlive(clock); pull.Tick(clock); }
+void Pulse(int milliseconds = 4) { clock += Stopwatch.Frequency * milliseconds / 1000; pull.PumpAlive(clock); pull.Tick(clock); }
 void Chord(long device = 1) { pull.PumpAlive(clock); pull.Buttons(device, 1, clock); pull.Buttons(device, 3, clock); }
 pull.Configure(pullConfig); pull.PumpAlive(clock);
 pull.Buttons(1, 1, clock); pull.Buttons(2, 2, clock); Pulse();
@@ -113,7 +113,7 @@ Invalid(new() { PullDown = new() { AngleVariationDegrees = 16 } }, "Bound angula
 Invalid(new() { PullDown = new() { ToggleKey = 0x7B } }, "Emergency key cannot toggle pull-down");
 Invalid(Config(new KeyBinding { Trigger = 0x77 }), "Reject toggle/binding hotkey conflicts");
 var roundtrip = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(pullConfig, ConfigStore.Options), ConfigStore.Options)!;
-Check(roundtrip.PullDown.Enabled && roundtrip.PullDown.ToggleKey == 0x77 && roundtrip.PullDown.CountsPerSecond == 100, "Pull-down settings survive JSON export/import");
+Check(roundtrip.PullDown.Enabled && roundtrip.PullDown.ToggleKey == 0x77 && roundtrip.PullDown.CountsPerSecond == 500, "Pull-down settings survive JSON export/import");
 var legacy = JsonSerializer.Deserialize<Settings>("{\"version\":1}", ConfigStore.Options)!; legacy.Validate();
 Check(!legacy.PullDown.Enabled, "Existing configurations default new motion feature to off");
 
@@ -179,6 +179,7 @@ var blockedSoftware = new HWAutoClick.Windows.SoftwareKeyboard(new Diagnostics()
 Check(!blockedSoftware.TapF24() && nativeCalls.Count == 1, "Blocked software input reports failure without claiming delivery");
 
 ProgrammingTests.Run(Check);
+MotionSmoothnessTests.Run(Check);
 Console.WriteLine($"{passed} checks passed.");
 
 sealed class FakeKeyboard : IKeyboardSink

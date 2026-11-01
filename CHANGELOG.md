@@ -1,5 +1,12 @@
 # Changelog
 
+## Pull-down smoothing
+
+- Replaced the 20 ms ThreadPool motion timer with one serialized worker targeting 4 ms updates using a high-resolution Windows waitable timer.
+- Made speed/angle variation time-based with gradual easing instead of changing per callback.
+- Limited delayed updates to 8 ms of displacement, dropping excess stalled time without later catch-up while preserving fractional counts and cancellation behavior.
+- Added motion-rate, spacing, variation, and delayed-update regression coverage. This is an app-only update; existing movement-capable firmware remains compatible. Windows timing and physical smoothness require on-PC validation.
+
 ## All-in-one setup and board programmer
 
 - Added a self-contained offline Windows setup EXE, per-user install and Start menu shortcut, preservation of settings/previous application files, and launch control.
