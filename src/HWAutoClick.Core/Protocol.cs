@@ -1,6 +1,6 @@
 namespace HWAutoClick.Core;
 
-public readonly record struct Command(byte Op, ushort Value = 0, long KeyTimestamp = 0)
+public readonly record struct Command(byte Op, ushort Value = 0, long KeyTimestamp = 0, CancellationToken Cancellation = default)
 {
     public static readonly Command ReleaseAll = new((byte)'X');
     public static readonly Command Identify = new((byte)'?');

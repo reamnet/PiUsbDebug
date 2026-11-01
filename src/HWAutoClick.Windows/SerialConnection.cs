@@ -203,7 +203,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
                         for (int batch = 0; batch < 32 && queue.TryDequeue(out var item); batch++)
                         {
                             Interlocked.Decrement(ref queued);
-                            if (item.Generation == Volatile.Read(ref generation)) Write(item.Command);
+                            if (item.Generation == Volatile.Read(ref generation) && !item.Command.Cancellation.IsCancellationRequested) Write(item.Command);
                             if (Volatile.Read(ref stopRequested) != 0) break;
                         }
                         if (motionMailbox.TryTake(out var motion) && Volatile.Read(ref stopRequested) == 0 && MotionReady)

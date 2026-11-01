@@ -180,6 +180,8 @@ Check(!blockedSoftware.TapF24() && nativeCalls.Count == 1, "Blocked software inp
 
 ProgrammingTests.Run(Check);
 MotionSmoothnessTests.Run(Check);
+await RepeatInputTests.Run(Check);
+HidCaptureTests.Run(Check);
 Console.WriteLine($"{passed} checks passed.");
 
 sealed class FakeKeyboard : IKeyboardSink

@@ -29,12 +29,15 @@ public partial class MainWindow : Window
     private bool loading, exiting;
     private KeyBinding? recordingBinding;
     private SerialDevice[] lastDevices = [];
+    private Window? inputMonitorWindow;
     public bool StartHidden => settings.StartMinimized;
     private sealed record KeyChoice(int Code, string Name);
     private sealed record ActionChoice(MouseAction Value, string Name);
     private static readonly KeyChoice[] Keys = Enumerable.Range(8, 247).Where(v => v != 0x7B)
         .Select(v => new KeyChoice(v, KeyInterop.KeyFromVirtualKey(v).ToString()))
-        .Where(k => k.Name != "None").DistinctBy(k => k.Name).OrderBy(k => k.Name).ToArray();
+        .Where(k => k.Name != "None").Concat([new KeyChoice(5, "Mouse X1 (Back)"), new KeyChoice(6, "Mouse X2 (Forward)")])
+        .DistinctBy(k => k.Name).OrderBy(k => k.Name).ToArray();
+    private static string KeyName(int code) => Keys.FirstOrDefault(k => k.Code == code)?.Name ?? KeyInterop.KeyFromVirtualKey(code).ToString();
     public MainWindow(bool startup)
     {
         InitializeComponent();
@@ -53,7 +56,7 @@ public partial class MainWindow : Window
         connection = new(log);
         connection.Settings(false, settings.DeviceId); // Startup delay applies before discovery.
         keyboard = new(log);
-        engine = new(connection, keyboard);
+        engine = new(connection, keyboard, new RepeatDelay(log));
         pullDown = new(connection);
         bool enabledAtStartup = settings.Enabled; settings.Enabled = false; pullDown.Configure(settings); settings.Enabled = enabledAtStartup;
         connection.ConnectionLost += StopOutputs;
@@ -78,7 +81,7 @@ public partial class MainWindow : Window
         {
             MouseAction.SoftwareF24 => "F24 (software)", MouseAction.BoardF24 => "F24 (board)", _ => a.ToString()
         })).ToArray();
-        PullHotkey.ItemsSource = Keys;
+        PullHotkey.ItemsSource = Keys.Where(k => !MouseButtonTriggers.IsMouseTrigger(k.Code)).ToArray();
         LoadControls();
         Notice.Text = problem ?? "Flash the board using Firmware setup. Enable mappings when you are ready.";
         tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Application, Text = "HWAutoClick", Visible = true };
@@ -198,7 +201,7 @@ public partial class MainWindow : Window
             lastDevices = devices;
         }
         var info = connection.Identity;
-        LiveText.Text = $"Last key: {KeyInterop.KeyFromVirtualKey(Volatile.Read(ref hook.LastKey))}  ·  Last command: {log.LastCommand}  ·  Host sent {log.Sent}, dropped {log.Dropped}" +
+        LiveText.Text = $"Last key: {KeyName(Volatile.Read(ref hook.LastKey))}  ·  Last command: {log.LastCommand}  ·  Host sent {log.Sent}, dropped {log.Dropped}" +
             (info is not null ? $"  ·  Board clicks {info.Clicks}, errors {info.Errors}, overflow {info.Overflow}" : "");
     }
     private void ConnectClick(object sender, RoutedEventArgs e)
@@ -313,6 +316,14 @@ public partial class MainWindow : Window
         var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         void Update() { text.Text = connection.Status + $"\nHost writes: {log.Sent}; dropped: {log.Dropped}\nNo per-click acknowledgment: actual lost clicks cannot be inferred from host writes alone.\n\n" + log.Snapshot(); text.ScrollToEnd(); }
         refresh.Tick += (_, _) => Update(); window.Closed += (_, _) => refresh.Stop(); Update(); refresh.Start(); window.Show();
+    }
+    private void InputMonitorClick(object sender, RoutedEventArgs e)
+    {
+        if (inputMonitorWindow is not null) { inputMonitorWindow.Activate(); return; }
+        SetEnabled(false); hook.CancelRecording(); recordingBinding = null; RecordButton.Content = "Record trigger";
+        inputMonitorWindow = new InputMonitorWindow(hook.Monitor) { Owner = this };
+        inputMonitorWindow.Closed += (_, _) => inputMonitorWindow = null;
+        inputMonitorWindow.Show(); Notice.Text = "Mappings paused for input inspection. Re-enable them when ready.";
     }
     private void FirmwareClick(object sender, RoutedEventArgs e)
     {

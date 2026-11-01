@@ -26,7 +26,7 @@ The default binding is **End → LeftClick**, with a **5 ms** button hold.
 1. Select a binding row under **Input mapping**.
 2. Choose a **Trigger** key from the dropdown, or click **Record trigger** and press the desired key. Recording disables output while you choose.
 3. Select the **Mouse / key action**, such as LeftClick, RightClick, MiddleClick, a hold, a repeat action, or F24.
-4. Set the click duration. For repeat actions, set CPS; its interval must exceed duration plus 1 ms.
+4. Set the click duration. For repeat actions, set **Min delay (ms)** and **Max delay (ms)** (for example 80–120). The shortest interval must allow duration plus 1 ms; equal limits give fixed timing.
 5. Turn on **Enable mappings**, then click **Apply & save**.
 
 For an ordinary click, one key-down sends one click command. Keeping the key held does not repeat it. Release and press again for another click. If Logitech G HUB emits separate down/up pairs repeatedly, those are separate logical presses; configure G HUB accordingly.
@@ -34,6 +34,10 @@ For an ordinary click, one key-down sends one click command. Keeping the key hel
 To map a G HUB button, assign it to emit your chosen keyboard trigger (End by default). Check **Last key** to confirm Windows delivered it. Key events remain available to the active application; HWAutoClick does not block them.
 
 Use **Add binding** for additional keys. Each enabled binding in a profile needs a different trigger. F12 is reserved for emergency stop, and the pull-down toggle cannot also be an enabled click binding.
+
+## Inspect G6/G7 and hold to repeat
+
+Open **Input monitor** to inspect standard mouse buttons, mapped F13–F24/navigation keys, and read-only Logitech vendor HID report bytes/usage IDs exposed by Windows. Opening it pauses mappings. Proprietary reports are not automatically labeled as G6/G7; internal functions may send no report. Choose **Mouse X1/X2** when those events appear, or map G6/G7 to held keys in G HUB. Select RepeatLeft/RepeatRight and a min/max delay range, Apply and enable mappings. Hold to repeat; release cancels waiting/unsent repeats. See [the detailed guide](mouse-input.md) for capture limitations, G HUB down/up setup, and testing.
 
 ## Send F24 and record it in G HUB
 
@@ -46,7 +50,7 @@ The **F24 key · G HUB macro helper** is built into the EXE. No AutoHotkey scrip
 
 **Send F24 now** sends immediately; **Cancel** or emergency stop cancels a pending countdown. Apply, disable, profile changes, and disconnect also cancel it. Helper buttons work with mappings disabled, allowing macro recording without enabling normal mappings. Software mode needs no connected board; board mode never silently falls back to software. Merely closing to the tray keeps the helper running; use Cancel or Exit to stop it.
 
-For a key-triggered F24 output, select **F24 (software)** or **F24 (board)** in the **Mouse / key action** dropdown, choose a different trigger (for example End), enable the row and **Enable mappings**, then **Apply & save**. Each fresh trigger press sends one F24 tap; holding the trigger does not repeat it. Software mode sends an immediate Windows down/up pair, while board mode uses the configured click duration. CPS applies only to repeat mouse actions. The app ignores its own software F24 events for mapping/toggle execution to avoid feedback. An F24-output binding cannot itself use F24 as its trigger; board F24 output also requires a pull-down toggle other than F24.
+For a key-triggered F24 output, select **F24 (software)** or **F24 (board)** in the **Mouse / key action** dropdown, choose a different trigger (for example End), enable the row and **Enable mappings**, then **Apply & save**. Each fresh trigger press sends one F24 tap; holding the trigger does not repeat it. Software mode sends an immediate Windows down/up pair, while board mode uses the configured click duration. The min/max delay fields apply only to repeat mouse actions. The app ignores its own software F24 events for mapping/toggle execution to avoid feedback. An F24-output binding cannot itself use F24 as its trigger; board F24 output also requires a pull-down toggle other than F24.
 
 After recording the G HUB macro, use **F24 → LeftClick** in HWAutoClick if you want that mouse button to trigger a board mouse click. Remove/disable any temporary End → F24 output binding you no longer need. Watch **Last key** for F24 when pressing the assigned mouse button. G HUB must be using the mouse profile to which you assigned the macro.
 

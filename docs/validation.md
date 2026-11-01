@@ -1,5 +1,9 @@
 # Validation report
 
+## Input capture and repeat delay update
+
+Full Release cross-build passes with zero warnings/errors; **153 host checks** cover explicit/legacy repeat ranges, interval bounds, cancellation and stale pending requests, native X1/X2 ownership/removal, input-monitor bounds/pause behavior, HID report length/overflow/truncation checks, and Windows x64 native layouts. The existing **55 firmware simulations** remain unchanged. Real Windows Raw Input/Logitech HID discovery and report capture, proprietary G6/G7 semantics, native repeat waitable-timer cadence, and physical click delivery remain **UNRUN**. No claim is made that G6/G7 expose distinct vendor reports or that raw bytes are decoded as those buttons. See [mouse-input.md](mouse-input.md) for testing and setup.
+
 ## Pull-down smoothing update
 
 Full Release cross-build passes with zero warnings/errors; **105 host checks** pass, including rate preservation at 1/10/30/100/1000 counts/s, evenly distributed low-speed counts, small high-speed packets, capped delayed updates without catch-up, time-based variation, and reset behavior. The existing **55 firmware simulations** remain applicable; firmware is unchanged. The dedicated native Windows high-resolution timer compiles, but real timer cadence, physical USB report timing, and perceived smoothness remain unrun on Windows hardware. The installer and portable download include this app-only update; no board reflash is needed.

@@ -20,11 +20,16 @@ internal sealed class RawMouseInput : IDisposable
     private readonly PullDownEngine engine;
     private readonly Func<string, bool> isBoard;
     private readonly Diagnostics log;
+    private readonly MouseButtonTriggers triggers;
+    private readonly InputMonitor monitor;
+    private readonly LogitechHidCapture hidCapture;
+    private int captureVersion = -1;
     private readonly IntPtr window;
     private readonly Timer pulse;
-    public RawMouseInput(PullDownEngine engine, Func<string, bool> isBoard, Diagnostics log, uint threadId)
+    public RawMouseInput(PullDownEngine engine, Func<string, bool> isBoard, Diagnostics log, uint threadId, Action<int, bool> trigger, InputMonitor monitor)
     {
         this.engine = engine; this.isBoard = isBoard; this.log = log;
+        triggers = new(trigger); this.monitor = monitor;
         window = CreateWindowEx(0, "STATIC", "HWAutoClick Raw Input", 0, 0, 0, 0, 0, (IntPtr)(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         if (window == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         var registration = new Registration { Page = 1, Usage = 2, Flags = 0x2100, Window = window }; // INPUTSINK + DEVNOTIFY; never NOLEGACY.
@@ -32,20 +37,34 @@ internal sealed class RawMouseInput : IDisposable
         {
             DestroyWindow(window); throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
+        hidCapture = new(window, monitor);
         engine.PumpAlive(Stopwatch.GetTimestamp());
         pulse = new Timer(_ => PostThreadMessage(threadId, PulseMessage, UIntPtr.Zero, IntPtr.Zero), null, 100, 100);
     }
     public bool Process(uint message, IntPtr hwnd, UIntPtr wparam, IntPtr lparam)
     {
-        if (message == PulseMessage) { engine.PumpAlive(Stopwatch.GetTimestamp()); return true; }
+        if (message == PulseMessage)
+        {
+            engine.PumpAlive(Stopwatch.GetTimestamp());
+            if (!monitor.IsCapturing) { hidCapture.Stop(); captureVersion = -1; }
+            else if (captureVersion != monitor.Version)
+            {
+                captureVersion = monitor.Version;
+                try { hidCapture.Refresh(); } catch (Exception e) { monitor.Info("Logitech HID discovery failed: " + e.Message); }
+            }
+            return true;
+        }
+        // Registering a collection can announce existing devices: do not rediscover those in a loop.
+        if (message == DeviceChangeMessage && (wparam.ToUInt64() == 2 || !hidCapture.HasDevice(lparam))) captureVersion = -1;
         if (message == DeviceChangeMessage && wparam.ToUInt64() == 2)
-        { mice.Remove(lparam); engine.Remove(lparam.ToInt64()); return true; }
+        { mice.Remove(lparam); triggers.Remove(lparam.ToInt64()); engine.Remove(lparam.ToInt64()); return true; }
         if (message != InputMessage) return false;
         try
         {
             uint size = 48;
             uint read = GetRawInputData(lparam, 0x10000003, out var packet, ref size, 24);
-            if (read == uint.MaxValue || packet.Type != 0 || packet.Device == IntPtr.Zero) return true;
+            if (read == uint.MaxValue || packet.Type == 2) { hidCapture.Read(lparam); return true; }
+            if (packet.Type != 0 || packet.Device == IntPtr.Zero) return true;
             if (!mice.TryGetValue(packet.Device, out var state))
             {
                 uint length = 0;
@@ -57,8 +76,10 @@ internal sealed class RawMouseInput : IDisposable
             // Raw Input omits SendInput events, but real HID output from the Pro Micro must be excluded by USB identity.
             bool board = isBoard(state.Path) || state.Path.Contains("VID_1B4F&PID_9206", StringComparison.OrdinalIgnoreCase) ||
                 state.Path.Contains("VID_2341&PID_8036", StringComparison.OrdinalIgnoreCase) || state.Path.Contains("VID_2A03&PID_8036", StringComparison.OrdinalIgnoreCase);
-            if (board) { engine.Remove(packet.Device.ToInt64()); return true; }
             ushort flags = packet.Buttons;
+            monitor.Mouse(state.Path, flags, board);
+            if (board) { triggers.Remove(packet.Device.ToInt64()); engine.Remove(packet.Device.ToInt64()); return true; }
+            triggers.Process(packet.Device.ToInt64(), flags);
             if ((flags & 0x0F) == 0) return true; // Movement alone must not rearm a chord after toggle/Apply/stop.
             if ((flags & 1) != 0) state.Buttons |= 1;
             if ((flags & 2) != 0) state.Buttons &= 0xFE;
@@ -72,7 +93,8 @@ internal sealed class RawMouseInput : IDisposable
     }
     public void Dispose()
     {
-        pulse.Dispose(); engine.Stop();
+        pulse.Dispose(); engine.Stop(); hidCapture.Dispose();
+        foreach (var device in mice.Keys) triggers.Remove(device.ToInt64());
         RegisterRawInputDevices([new Registration { Page = 1, Usage = 2, Flags = 1 }], 1, (uint)Marshal.SizeOf<Registration>());
         DestroyWindow(window);
     }

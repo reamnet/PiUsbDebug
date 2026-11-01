@@ -9,6 +9,11 @@ public sealed class KeyBinding
     public MouseAction Action { get; set; } = MouseAction.LeftClick;
     public bool Enabled { get; set; } = true;
     public int Cps { get; set; } = 10;
+    public int JitterMs { get; set; }
+    private double? minimumInterval, maximumInterval;
+    // Missing fields in older configurations keep their original CPS/jitter behavior.
+    public double MinIntervalMs { get => minimumInterval ?? 1000.0 / Cps - JitterMs; set => minimumInterval = value; }
+    public double MaxIntervalMs { get => maximumInterval ?? 1000.0 / Cps + JitterMs; set => maximumInterval = value; }
     public KeyBinding Copy() => (KeyBinding)MemberwiseClone();
 }
 public sealed class Profile
@@ -62,9 +67,10 @@ public sealed class Settings
             if (p is null || string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 80 || p.Bindings is null || p.Bindings.Count > 64)
                 throw new InvalidDataException("Profiles need a name and at most 64 bindings.");
             foreach (var b in p.Bindings)
-                if (b is null || b.Trigger is < 8 or > 254 || b.Trigger == 0x7B || !Enum.IsDefined(b.Action) || b.Cps is < 1 or > 100 ||
-                    (b.Action is MouseAction.RepeatLeft or MouseAction.RepeatRight && ClickDurationMs + 1 > 1000.0 / b.Cps))
-                    throw new InvalidDataException("Use valid keys (F12 is reserved), CPS 1–100, and repeat interval longer than click duration plus 1 ms.");
+                if (b is null || ((b.Trigger is < 8 or > 254) && !MouseButtonTriggers.IsMouseTrigger(b.Trigger)) || b.Trigger == 0x7B || !Enum.IsDefined(b.Action) || b.Cps is < 1 or > 100 || b.JitterMs is < 0 or > 100 ||
+                    !double.IsFinite(b.MinIntervalMs) || !double.IsFinite(b.MaxIntervalMs) || b.MinIntervalMs < 1 || b.MaxIntervalMs > 10000 || b.MinIntervalMs > b.MaxIntervalMs ||
+                    (b.Action is MouseAction.RepeatLeft or MouseAction.RepeatRight && ClickDurationMs + 1 > b.MinIntervalMs))
+                    throw new InvalidDataException("Use valid keys or Mouse X1/X2 (F12 reserved). Repeat delays must satisfy 1 ≤ minimum ≤ maximum ≤ 10000 ms; minimum must allow click duration plus 1 ms.");
             if (p.Bindings.Where(b => b.Enabled).GroupBy(b => b.Trigger).Any(g => g.Count() > 1))
                 throw new InvalidDataException("Enabled bindings must have different trigger keys.");
             if (p.Bindings.Any(b => b.Enabled && b.Trigger == PullDown.ToggleKey))

@@ -34,10 +34,14 @@ See [Hardware acceptance tests](docs/testing.md) before depending on this for da
 ## Controls
 
 - Add independently configured bindings. Choose keys from the dropdown or select a row and Record trigger. F12 is reserved for the emergency shortcut. Normal keyboard input is never blocked; injected key events are accepted when Windows delivers them.
-- Choose left/right/middle click, hold left/right/middle until key-up, release-all, or repeated left/right clicks. Ordinary single clicks send exactly one command. Hold duration is global and runs in firmware. Repeat rate is 1–100 CPS, with a period longer than duration + 1 ms; exact rates depend on scheduling and USB.
+- Choose left/right/middle click, hold left/right/middle until key-up, release-all, or repeated left/right clicks. Ordinary single clicks send exactly one command. Hold duration is global and runs in firmware. Repeat actions use per-binding minimum/maximum delays in milliseconds (e.g. 80–120 ms), with a shortest interval of click duration + 1 ms; actual timing depends on Windows scheduling and USB.
 - Apply saves edits; enabling uses the current editor settings. Profiles are alternative binding sets. Switching profiles disables mappings until explicitly enabled. Import/export transfers the full settings file and all profiles. Import starts disabled.
 - Startup is opt-in under the current user's Windows Run key. A single named entry prevents duplicate startup registrations, and a per-session mutex prevents multiple app instances. The configurable logon delay defaults to 30 seconds; it never delays a key-triggered command. Keep the executable at its installed path, or reapply startup settings after moving it.
 - Settings: `%APPDATA%\HWAutoClick\settings.json`, atomically replaced on save. Invalid settings load disabled defaults and are backed up where possible. Board ID is included in export: explicitly Connect a different board on another PC. No administrator elevation or security-setting changes are performed.
+
+## Logitech button input and randomized held repeat
+
+The **Input monitor** shows standard Raw Input buttons, relevant key down/up events, and read-only vendor HID report bytes/capabilities where Logitech's Windows driver exposes them. This is not access to internal mouse firmware, and proprietary G6/G7 reports are not automatically decoded. Choose **Mouse X1 (Back)** / **Mouse X2 (Forward)** when exposed, or assign G6/G7 to held keyboard keys in G HUB. Use **RepeatLeft** / **RepeatRight**, configure **Min delay (ms)** and **Max delay (ms)**, and hold the trigger to click until release. See the [input capture and repeat guide](docs/mouse-input.md). No board reflash is needed.
 
 ## F24 key output and G HUB recording
 

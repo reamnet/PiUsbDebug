@@ -2,8 +2,9 @@ using System.Diagnostics;
 namespace HWAutoClick.Core;
 
 /// <summary>The hook only updates small state and enqueues value-type commands; serial I/O has its own worker.</summary>
-public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = null) : IDisposable
+public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = null, IRepeatDelay? repeatDelay = null) : IDisposable
 {
+    private readonly IRepeatDelay delay = repeatDelay ?? new SystemRepeatDelay();
     private readonly object gate = new();
     private readonly HashSet<int> downKeys = new();
     private readonly Dictionary<int, CancellationTokenSource> repeats = new();
@@ -51,32 +52,39 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
                 return;
             }
             byte op = b.Action switch { MouseAction.RightClick or MouseAction.RepeatRight => (byte)'R', MouseAction.MiddleClick => (byte)'M', MouseAction.BoardF24 => (byte)'F', _ => (byte)'C' };
-            if (!sink.TrySend(new(op, duration, timestamp))) return;
             if (b.Action is MouseAction.RepeatLeft or MouseAction.RepeatRight)
             {
                 var cancel = new CancellationTokenSource();
+                var pending = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                 repeats[key] = cancel;
-                _ = RepeatAsync(key, op, b.Cps, cancel);
+                if (!sink.TrySend(new(op, duration, timestamp, pending.Token)))
+                { repeats.Remove(key); pending.Cancel(); pending.Dispose(); cancel.Dispose(); return; }
+                _ = RepeatAsync(key, op, b.MinIntervalMs, b.MaxIntervalMs, cancel, pending);
             }
+            else sink.TrySend(new(op, duration, timestamp));
         }
     }
-    private async Task RepeatAsync(int key, byte op, int cps, CancellationTokenSource cancel)
+    private async Task RepeatAsync(int key, byte op, double minimumMs, double maximumMs, CancellationTokenSource cancel, CancellationTokenSource pending)
     {
         var token = cancel.Token;
         try
         {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1.0 / cps));
-            while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
+            while (true)
             {
+                await delay.Wait(RepeatTiming.Between(minimumMs, maximumMs, minimumMs == maximumMs ? 0.5 : Random.Shared.NextDouble()), token).ConfigureAwait(false);
                 lock (gate)
                 {
-                    if (!enabled || token.IsCancellationRequested || !downKeys.Contains(key) || !sink.TrySend(new(op, duration))) break;
+                    if (!enabled || token.IsCancellationRequested || !downKeys.Contains(key)) break;
+                    // Only the latest unsent repeat is valid: a slow writer must not replay a burst.
+                    pending.Cancel(); pending.Dispose(); pending = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    if (!sink.TrySend(new(op, duration, Stopwatch.GetTimestamp(), pending.Token))) break;
                 }
             }
         }
         catch (OperationCanceledException) { }
         finally
         {
+            pending.Cancel(); pending.Dispose();
             lock (gate) if (repeats.TryGetValue(key, out var current) && ReferenceEquals(cancel, current)) repeats.Remove(key);
             cancel.Dispose();
         }

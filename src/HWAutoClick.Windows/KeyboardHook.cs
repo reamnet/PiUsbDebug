@@ -21,6 +21,7 @@ internal sealed class KeyboardHook : IDisposable
     private bool mouseInputAvailable;
     public bool MouseInputAvailable => Volatile.Read(ref mouseInputAvailable);
     public int LastKey;
+    public InputMonitor Monitor { get; } = new();
     public event Action<int>? Recorded;
     public event Action? Emergency;
     public event Action<bool>? PullDownToggled;
@@ -43,7 +44,7 @@ internal sealed class KeyboardHook : IDisposable
         if (!registered) log.Write("Emergency hotkey registration conflicts with another application; keyboard-hook fallback remains active.");
         if (startError is not null) { if (registered) UnregisterHotKey(IntPtr.Zero, 1); ready.Set(); return; }
         RawMouseInput? mouse = null;
-        try { mouse = new(pullDown, isBoardMouse, log, threadId); Volatile.Write(ref mouseInputAvailable, true); }
+        try { mouse = new(pullDown, isBoardMouse, log, threadId, (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), false), Monitor); Volatile.Write(ref mouseInputAvailable, true); }
         catch (Exception e) { log.Write($"Physical mouse monitoring unavailable; pull-down disabled: {e.Message}"); }
         using var movement = new MotionScheduler(pullDown, log);
         ready.Set();
@@ -70,25 +71,29 @@ internal sealed class KeyboardHook : IDisposable
                 bool up = message == (IntPtr)0x101 || message == (IntPtr)0x105;
                 if (down || up)
                 {
-                    Volatile.Write(ref LastKey, (int)k.Vk);
-                    if (down && k.Vk == 0x7B && (GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x12) & 0x8000) != 0) EmergencyStop();
-                    else if (down && Volatile.Read(ref recording) != 0)
-                    {
-                        if (k.Vk != 0x7B) { Interlocked.Exchange(ref recording, 0); Recorded?.Invoke((int)k.Vk); }
-                    }
-                    else
-                    {
-                        // Do not feed this app's software output back into its own bindings/toggle.
-                        if (k.Extra == SoftwareKeyboard.InputTag) return CallNextHookEx(hook, code, message, data);
-                        bool wasArmed = pullDown.Armed;
-                        if (!pullDown.ToggleKey((int)k.Vk, down)) engine.Key((int)k.Vk, down, timestamp);
-                        else if (wasArmed != pullDown.Armed) PullDownToggled?.Invoke(pullDown.Armed);
-                    }
+                    bool ownOutput = k.Extra == SoftwareKeyboard.InputTag;
+                    Monitor.Key((int)k.Vk, down, (k.Flags & 0x10) != 0, ownOutput);
+                    HandleInput((int)k.Vk, down, timestamp, ownOutput);
                 }
             }
             catch (Exception e) { engine.Stop(); pullDown.Stop(); log.Write($"Keyboard handling failed: {e.Message}"); }
         }
         return CallNextHookEx(hook, code, message, data); // Always preserve normal input, including injected key events.
+    }
+    private void HandleInput(int key, bool down, long timestamp, bool ownOutput)
+    {
+        Volatile.Write(ref LastKey, key);
+        if (down && key == 0x7B && (GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x12) & 0x8000) != 0) EmergencyStop();
+        else if (down && Volatile.Read(ref recording) != 0)
+        {
+            if (key != 0x7B) { Interlocked.Exchange(ref recording, 0); Recorded?.Invoke(key); }
+        }
+        else if (!ownOutput)
+        {
+            bool wasArmed = pullDown.Armed;
+            if (!pullDown.ToggleKey(key, down)) engine.Key(key, down, timestamp);
+            else if (wasArmed != pullDown.Armed) PullDownToggled?.Invoke(pullDown.Armed);
+        }
     }
     public void Dispose() { PostThreadMessage(threadId, 0x12, UIntPtr.Zero, IntPtr.Zero); thread.Join(); ready.Dispose(); }
     [DllImport("user32.dll", SetLastError = true)] private static extern IntPtr SetWindowsHookEx(int id, HookProc proc, IntPtr module, uint thread);

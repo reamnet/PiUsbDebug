@@ -15,11 +15,12 @@
      <DataGridCheckBoxColumn Header="On" Binding="{Binding Enabled}" Width="45"/>
      <DataGridComboBoxColumn x:Name="KeyColumn" Header="Trigger" SelectedValueBinding="{Binding Trigger}" SelectedValuePath="Code" DisplayMemberPath="Name" Width="*"/>
      <DataGridComboBoxColumn x:Name="ActionColumn" Header="Mouse / key action" SelectedValueBinding="{Binding Action}" SelectedValuePath="Value" DisplayMemberPath="Name" Width="*"/>
-     <DataGridTextColumn Header="CPS (repeat only)" Binding="{Binding Cps}" Width="150"/>
+     <DataGridTextColumn Header="Min delay (ms)" Binding="{Binding MinIntervalMs, StringFormat=0.###}" Width="115"/>
+     <DataGridTextColumn Header="Max delay (ms)" Binding="{Binding MaxIntervalMs, StringFormat=0.###}" Width="115"/>
     </DataGrid.Columns>
    </DataGrid>
    <WrapPanel><Button Content="Add binding" Click="AddBindingClick"/><Button Content="Remove selected" Click="RemoveBindingClick"/><Button x:Name="RecordButton" Content="Record trigger" Click="RecordClick"/><TextBlock Text="Click duration (ms)" VerticalAlignment="Center" Margin="12,0,8,0"/><TextBox x:Name="DurationBox" Width="70"/></WrapPanel>
-   <TextBlock Text="Edits take effect with Apply. Single clicks are timed on the board. Hold actions release on key-up; firmware limits a continuous hold to 30 seconds." FontSize="12" Foreground="#9CACC3"/>
+   <TextBlock Text="RepeatLeft / RepeatRight click until you release. Set the minimum and maximum delay between click requests (e.g. 80–120 ms); equal values give fixed timing. Minimum must allow click duration + 1 ms. Mouse X1/X2 use standard Windows side-button input; Logitech-only functions may need G HUB reassignment. Apply edits and enable mappings." FontSize="12" Foreground="#9CACC3"/>
   </StackPanel></Border>
   <Border Background="{StaticResource Panel}" CornerRadius="10" Padding="18" Margin="0,0,0,12"><StackPanel>
    <TextBlock Text="F24 KEY · G HUB MACRO HELPER" Foreground="#8FC4FF" FontWeight="SemiBold"/>
@@ -40,7 +41,7 @@
    <WrapPanel><CheckBox x:Name="AutoBox" Content="Automatically reconnect"/><CheckBox x:Name="StartupBox" Content="Start with Windows"/><CheckBox x:Name="MinimizedBox" Content="Start minimized"/><CheckBox x:Name="TrayBox" Content="Minimize to tray"/><CheckBox x:Name="DebugBox" Content="Latency logging"/></WrapPanel>
    <WrapPanel><TextBlock Text="Logon delay (seconds)" VerticalAlignment="Center" Margin="0,0,8,0"/><TextBox x:Name="DelayBox" Width="70"/><Button Content="Apply &amp; save" Click="SaveClick"/><Button Content="Import" Click="ImportClick"/><Button Content="Export" Click="ExportClick"/><Button Content="Restore defaults" Click="DefaultsClick"/></WrapPanel>
   </StackPanel></Border>
-  <WrapPanel><Button Content="Test left click" Click="TestLeftClick"/><Button Content="Test right click" Click="TestRightClick"/><Button Content="Diagnostics" Click="DiagnosticsClick"/><Button Content="Firmware setup" Click="FirmwareClick"/><Button Content="Exit application" Click="ExitClick"/></WrapPanel>
+  <WrapPanel><Button Content="Test left click" Click="TestLeftClick"/><Button Content="Test right click" Click="TestRightClick"/><Button Content="Input monitor" Click="InputMonitorClick"/><Button Content="Diagnostics" Click="DiagnosticsClick"/><Button Content="Firmware setup" Click="FirmwareClick"/><Button Content="Exit application" Click="ExitClick"/></WrapPanel>
   <TextBlock x:Name="LiveText" Margin="0,8" Foreground="#9CACC3"/><TextBlock x:Name="Notice" Foreground="#FFD48C"/>
  </StackPanel></ScrollViewer>
 </Window>

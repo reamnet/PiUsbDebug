@@ -4,5 +4,6 @@
     <ProjectReference Include="../../src/HWAutoClick.Core/HWAutoClick.Core.csproj" />
     <!-- Exercise the real input-pair builder using a fake native sender on Linux. -->
     <Compile Include="../../src/HWAutoClick.Windows/SoftwareKeyboard.cs" Link="SoftwareKeyboard.cs" />
+    <Compile Include="../../src/HWAutoClick.Windows/LogitechHidCapture.cs" Link="LogitechHidCapture.cs" />
   </ItemGroup>
 </Project>

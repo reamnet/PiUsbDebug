@@ -1,5 +1,13 @@
 # Changelog
 
+## Logitech input capture and repeat delay ranges
+
+- Added a bounded, in-memory input monitor for standard Raw Input mouse buttons, relevant key down/up events, and read-only Logitech vendor HID collections/report bytes/capabilities exposed by Windows. No driver installation, firmware access, HID++ writes, or automatic proprietary G6/G7 decoding.
+- Added native X1/X2 triggers and recording, multi-mouse hold ownership, board-output exclusion, and removal cancellation. Logitech-only functions can use G HUB held-key assignments instead.
+- Added per-binding minimum/maximum delay controls for continuous held RepeatLeft/RepeatRight. Legacy CPS settings retain their timing. Each next interval is randomized within the configured range; equal bounds are fixed.
+- Added high-resolution waitable repeat delays, cancellation of pending requests, and suppression of stale serial-queue repeats. No board firmware change is required.
+- Added timing, cancellation, raw-button ownership, capture bounds, HID packet parsing, and native-structure regression tests; physical Windows/G502 capture and timing remain unrun.
+
 ## Pull-down smoothing
 
 - Replaced the 20 ms ThreadPool motion timer with one serialized worker targeting 4 ms updates using a high-resolution Windows waitable timer.

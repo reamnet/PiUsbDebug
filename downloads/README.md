@@ -13,7 +13,7 @@ These archives are uploaded directly to the repository. They are not GitHub Rele
 
 Extract the entire Windows ZIP before launching `HWAutoClick.exe`. See the [user guide](../docs/user-guide.md) and [firmware upload guide](../docs/firmware-setup.md). The Pro Micro requires a deliberate firmware upload once; no board is flashed automatically. The app is unsigned. Software F24 works without reflashing; board F24 needs the included 1.2.0 firmware. Use the built-in five-second F24 helper to record a G HUB macro. Windows/G HUB capture and physical F24 delivery remain unrun in the cloud.
 
-Build validation: 105 host checks and 55 firmware simulations passed; Windows cross-build and actual AVR compile passed. Physical board and Windows UI/USB acceptance tests remain unrun. No claim of zero latency or universal application compatibility is made.
+Build validation: 153 host checks and 55 firmware simulations passed; Windows cross-build and actual AVR compile passed. Physical board and Windows UI/USB acceptance tests remain unrun. No claim of zero latency or universal application compatibility is made.
 
 Verify a downloaded ZIP in PowerShell:
 
@@ -25,3 +25,5 @@ Get-Content .\HWAutoClick-win-x64.zip.sha256
 Compare the hash strings. To rebuild archives, use `scripts/package.py` or `scripts/package.ps1` and `python scripts/package-source.py`; documented dependency paths and requirements are in the [validation report](../docs/validation.md). Copy rebuilt ZIPs and their matching checksum files into this directory when deliberately updating the downloadable build. Generated `artifacts/`, `bin/`, and `obj/` remain ignored.
 
 The current app includes pull-down smoothing (4 ms target updates and gradual time-based variation). Install/update the app; no firmware reflash is needed for this change. Actual Windows timing and physical smoothness still need on-PC validation.
+
+This app also includes [Logitech input capture and held-repeat delay ranges](../docs/mouse-input.md). The monitor can display Windows-exposed vendor HID bytes; proprietary G6/G7 decoding and actual G502/Windows capture require on-PC testing. Repeat min/max ranges need no firmware update.
