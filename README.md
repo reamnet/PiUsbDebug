@@ -41,7 +41,7 @@ See [Hardware acceptance tests](docs/testing.md) before depending on this for da
 
 ## Logitech button input and randomized held repeat
 
-The **Input monitor** shows standard Raw Input buttons, relevant key down/up events, and read-only vendor HID report bytes/capabilities where Logitech's Windows driver exposes them. This is not access to internal mouse firmware, and proprietary G6/G7 reports are not automatically decoded. Choose **Mouse X1 (Back)** / **Mouse X2 (Forward)** when exposed, or assign G6/G7 to held keyboard keys in G HUB. Use **RepeatLeft** / **RepeatRight**, configure **Min delay (ms)** and **Max delay (ms)**, and hold the trigger to click until release. See the [input capture and repeat guide](docs/mouse-input.md). No board reflash is needed.
+The **Input monitor** shows standard Raw Input buttons, relevant key down/up events, and read-only vendor HID report bytes/capabilities where Logitech's Windows driver exposes them. This is not access to internal mouse firmware. The supplied C547 G6 report is now supported by **Record trigger** and a named **Logitech G6 (C547 captured HID)** trigger; other proprietary reports and G7 still need separate captures. Choose **Mouse X1 (Back)** / **Mouse X2 (Forward)** when exposed, or assign G6/G7 to held keyboard keys in G HUB. Choose **Auto-click Left/Right (while held)**, set **CPS** and **Random ±ms** or the linked **Min delay / Max delay**, and hold the trigger to click until release. See the [input capture and repeat guide](docs/mouse-input.md). No board reflash is needed.
 
 ## F24 key output and G HUB recording
 

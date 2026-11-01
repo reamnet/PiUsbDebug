@@ -6,7 +6,7 @@ using HWAutoClick.Core;
 namespace HWAutoClick.Windows;
 
 /// <summary>Read-only Windows Raw Input/HID capture. No HID++ commands, feature writes, or exclusive device opens.</summary>
-internal sealed class LogitechHidCapture(IntPtr window, InputMonitor monitor) : IDisposable
+internal sealed class LogitechHidCapture(IntPtr window, InputMonitor monitor, Action<int, bool>? trigger = null) : IDisposable
 {
     [StructLayout(LayoutKind.Sequential)] private struct Device { public IntPtr Handle; public uint Type; }
     [StructLayout(LayoutKind.Explicit, Size = 32)] private struct DeviceInfo
@@ -31,9 +31,15 @@ internal sealed class LogitechHidCapture(IntPtr window, InputMonitor monitor) : 
         [FieldOffset(8)] public IntPtr Device;
     }
     private Registration[] registered = [];
-    private readonly Dictionary<IntPtr, string> devices = new();
+    private sealed record Collection(uint Product, ushort Page, ushort Usage, string Description);
+    private readonly Dictionary<IntPtr, Collection> devices = new();
+    private readonly LogitechG6Trigger g6 = new((key, down) =>
+    {
+        monitor.Info($"Captured G6 profile: {(down ? "down" : "up")}"); trigger?.Invoke(key, down);
+    });
     private readonly HashSet<IntPtr> knownDevices = new();
     public bool HasDevice(IntPtr device) => knownDevices.Contains(device);
+    public void RemoveDevice(IntPtr device) { g6.Remove(device.ToInt64()); devices.Remove(device); knownDevices.Remove(device); }
     public void Refresh()
     {
         Stop();
@@ -56,7 +62,7 @@ internal sealed class LogitechHidCapture(IntPtr window, InputMonitor monitor) : 
                 if (GetName(device.Handle, 0x20000007, name, ref length) != uint.MaxValue) path = name.ToString();
             }
             string description = $"VID 046D PID {info.Product:X4} · usage {info.UsagePage:X4}:{info.Usage:X4} · {path}";
-            devices[device.Handle] = description; usages.Add((info.UsagePage, info.Usage));
+            devices[device.Handle] = new(info.Product, info.UsagePage, info.Usage, description); usages.Add((info.UsagePage, info.Usage));
             monitor.Info("Logitech HID collection: " + description + " · " + DescribeCaps(device.Handle));
         }
         if (usages.Count == 0)
@@ -64,22 +70,31 @@ internal sealed class LogitechHidCapture(IntPtr window, InputMonitor monitor) : 
         var registrations = usages.Select(u => new Registration { Page = u.Page, Usage = u.Usage, Flags = 0x2100, Window = window }).ToArray();
         if (!RegisterRawInputDevices(registrations, (uint)registrations.Length, (uint)Marshal.SizeOf<Registration>())) throw new Win32Exception();
         registered = registrations;
-        monitor.Info("Read-only Logitech vendor HID capture started. Hex reports are not decoded G6/G7 labels; press one button at a time to compare.");
+        monitor.Info("Read-only Logitech HID input active. The captured C547 G6 profile is recognized; other proprietary reports remain undecoded.");
     }
     public void Read(IntPtr input)
     {
-        if (!monitor.IsCapturing) return;
+        if (devices.Count == 0) return;
+        IntPtr currentDevice = IntPtr.Zero;
         try
         {
             uint headerSize = 24;
-            if (GetHeader(input, 0x10000005, out var header, ref headerSize, 24) == uint.MaxValue || header.Type != 2 || !devices.TryGetValue(header.Device, out string? device)) return;
+            if (GetHeader(input, 0x10000005, out var header, ref headerSize, 24) == uint.MaxValue || header.Type != 2 || !devices.TryGetValue(header.Device, out var device)) return;
+            currentDevice = header.Device;
             uint size = 0;
-            if (GetData(input, 0x10000003, IntPtr.Zero, ref size, 24) == uint.MaxValue || size is < 32 or > 65536) return;
+            if (GetData(input, 0x10000003, IntPtr.Zero, ref size, 24) == uint.MaxValue || size is < 32 or > 65536)
+            { g6.Remove(header.Device.ToInt64()); return; }
             var packet = new byte[size];
             uint read = GetBytes(input, 0x10000003, packet, ref size, 24);
-            if (read != uint.MaxValue) monitor.Hid(device, packet.AsSpan(0, checked((int)read)));
+            if (read != uint.MaxValue)
+            {
+                var data = packet.AsSpan(0, checked((int)read));
+                monitor.Hid(device.Description, data);
+                HidReports.Visit(data, report => g6.Process(header.Device.ToInt64(), 0x046D, device.Product, device.Page, device.Usage, report));
+            }
+            else g6.Remove(header.Device.ToInt64());
         }
-        catch (Exception e) { monitor.Info("HID packet skipped: " + e.Message); }
+        catch (Exception e) { if (currentDevice != IntPtr.Zero) g6.Remove(currentDevice.ToInt64()); monitor.Info("HID packet skipped: " + e.Message); }
     }
     private static string DescribeCaps(IntPtr device)
     {
@@ -95,6 +110,7 @@ internal sealed class LogitechHidCapture(IntPtr window, InputMonitor monitor) : 
     }
     public void Stop()
     {
+        g6.Clear();
         if (registered.Length > 0)
         {
             var remove = registered.Select(r => new Registration { Page = r.Page, Usage = r.Usage, Flags = 1 }).ToArray();

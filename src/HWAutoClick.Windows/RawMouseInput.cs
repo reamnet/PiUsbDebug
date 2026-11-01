@@ -23,13 +23,15 @@ internal sealed class RawMouseInput : IDisposable
     private readonly MouseButtonTriggers triggers;
     private readonly InputMonitor monitor;
     private readonly LogitechHidCapture hidCapture;
+    private readonly Func<bool> needsHidTrigger;
     private int captureVersion = -1;
     private readonly IntPtr window;
     private readonly Timer pulse;
-    public RawMouseInput(PullDownEngine engine, Func<string, bool> isBoard, Diagnostics log, uint threadId, Action<int, bool> trigger, InputMonitor monitor)
+    public RawMouseInput(PullDownEngine engine, Func<string, bool> isBoard, Diagnostics log, uint threadId, Action<int, bool> trigger, InputMonitor monitor, Func<bool> needsHidTrigger)
     {
         this.engine = engine; this.isBoard = isBoard; this.log = log;
         triggers = new(trigger); this.monitor = monitor;
+        this.needsHidTrigger = needsHidTrigger;
         window = CreateWindowEx(0, "STATIC", "HWAutoClick Raw Input", 0, 0, 0, 0, 0, (IntPtr)(-3), IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
         if (window == IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         var registration = new Registration { Page = 1, Usage = 2, Flags = 0x2100, Window = window }; // INPUTSINK + DEVNOTIFY; never NOLEGACY.
@@ -37,7 +39,7 @@ internal sealed class RawMouseInput : IDisposable
         {
             DestroyWindow(window); throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
-        hidCapture = new(window, monitor);
+        hidCapture = new(window, monitor, trigger);
         engine.PumpAlive(Stopwatch.GetTimestamp());
         pulse = new Timer(_ => PostThreadMessage(threadId, PulseMessage, UIntPtr.Zero, IntPtr.Zero), null, 100, 100);
     }
@@ -46,7 +48,7 @@ internal sealed class RawMouseInput : IDisposable
         if (message == PulseMessage)
         {
             engine.PumpAlive(Stopwatch.GetTimestamp());
-            if (!monitor.IsCapturing) { hidCapture.Stop(); captureVersion = -1; }
+            if (!monitor.IsCapturing && !needsHidTrigger()) { hidCapture.Stop(); captureVersion = -1; }
             else if (captureVersion != monitor.Version)
             {
                 captureVersion = monitor.Version;
@@ -57,7 +59,7 @@ internal sealed class RawMouseInput : IDisposable
         // Registering a collection can announce existing devices: do not rediscover those in a loop.
         if (message == DeviceChangeMessage && (wparam.ToUInt64() == 2 || !hidCapture.HasDevice(lparam))) captureVersion = -1;
         if (message == DeviceChangeMessage && wparam.ToUInt64() == 2)
-        { mice.Remove(lparam); triggers.Remove(lparam.ToInt64()); engine.Remove(lparam.ToInt64()); return true; }
+        { mice.Remove(lparam); hidCapture.RemoveDevice(lparam); triggers.Remove(lparam.ToInt64()); engine.Remove(lparam.ToInt64()); return true; }
         if (message != InputMessage) return false;
         try
         {

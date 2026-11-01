@@ -15,12 +15,14 @@
      <DataGridCheckBoxColumn Header="On" Binding="{Binding Enabled}" Width="45"/>
      <DataGridComboBoxColumn x:Name="KeyColumn" Header="Trigger" SelectedValueBinding="{Binding Trigger}" SelectedValuePath="Code" DisplayMemberPath="Name" Width="*"/>
      <DataGridComboBoxColumn x:Name="ActionColumn" Header="Mouse / key action" SelectedValueBinding="{Binding Action}" SelectedValuePath="Value" DisplayMemberPath="Name" Width="*"/>
-     <DataGridTextColumn Header="Min delay (ms)" Binding="{Binding MinIntervalMs, StringFormat=0.###}" Width="115"/>
-     <DataGridTextColumn Header="Max delay (ms)" Binding="{Binding MaxIntervalMs, StringFormat=0.###}" Width="115"/>
+     <DataGridTextColumn Header="CPS" Binding="{Binding RepeatCps, StringFormat=0.###}" Width="75"/>
+     <DataGridTextColumn Header="Random ±ms" Binding="{Binding RepeatJitterMs, StringFormat=0.###}" Width="105"/>
+     <DataGridTextColumn Header="Min delay (ms)" Binding="{Binding MinIntervalMs, StringFormat=0.###}" Width="105"/>
+     <DataGridTextColumn Header="Max delay (ms)" Binding="{Binding MaxIntervalMs, StringFormat=0.###}" Width="105"/>
     </DataGrid.Columns>
    </DataGrid>
-   <WrapPanel><Button Content="Add binding" Click="AddBindingClick"/><Button Content="Remove selected" Click="RemoveBindingClick"/><Button x:Name="RecordButton" Content="Record trigger" Click="RecordClick"/><TextBlock Text="Click duration (ms)" VerticalAlignment="Center" Margin="12,0,8,0"/><TextBox x:Name="DurationBox" Width="70"/></WrapPanel>
-   <TextBlock Text="RepeatLeft / RepeatRight click until you release. Set the minimum and maximum delay between click requests (e.g. 80–120 ms); equal values give fixed timing. Minimum must allow click duration + 1 ms. Mouse X1/X2 use standard Windows side-button input; Logitech-only functions may need G HUB reassignment. Apply edits and enable mappings." FontSize="12" Foreground="#9CACC3"/>
+   <WrapPanel><Button Content="Add binding" Click="AddBindingClick"/><Button Content="Remove selected" Click="RemoveBindingClick"/><Button x:Name="RecordButton" Content="Record trigger" Click="RecordClick" ToolTip="Record a keyboard key, Mouse X1/X2, or the captured Logitech C547 G6 HID event."/><TextBlock Text="Click duration (ms)" VerticalAlignment="Center" Margin="12,0,8,0"/><TextBox x:Name="DurationBox" Width="70"/></WrapPanel>
+   <TextBlock Text="Choose Auto-click Left/Right (while held). The first click is requested immediately on press; then CPS and Random ±ms set the cadence until release. These controls stay linked to Min/Max delay (10 CPS ±3 ms = 97–103 ms). Minimum must allow click duration + 1 ms. Record trigger also accepts the captured Logitech G6 HID profile. Apply edits and enable mappings." FontSize="12" Foreground="#9CACC3"/>
   </StackPanel></Border>
   <Border Background="{StaticResource Panel}" CornerRadius="10" Padding="18" Margin="0,0,0,12"><StackPanel>
    <TextBlock Text="F24 KEY · G HUB MACRO HELPER" Foreground="#8FC4FF" FontWeight="SemiBold"/>

@@ -1,9 +1,10 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.ComponentModel;
 
 namespace HWAutoClick.Core;
 public enum MouseAction { LeftClick, RightClick, MiddleClick, HoldLeft, HoldRight, HoldMiddle, ReleaseAll, RepeatLeft, RepeatRight, SoftwareF24, BoardF24 }
-public sealed class KeyBinding
+public sealed class KeyBinding : INotifyPropertyChanged
 {
     public int Trigger { get; set; } = 0x23;
     public MouseAction Action { get; set; } = MouseAction.LeftClick;
@@ -12,9 +13,25 @@ public sealed class KeyBinding
     public int JitterMs { get; set; }
     private double? minimumInterval, maximumInterval;
     // Missing fields in older configurations keep their original CPS/jitter behavior.
-    public double MinIntervalMs { get => minimumInterval ?? 1000.0 / Cps - JitterMs; set => minimumInterval = value; }
-    public double MaxIntervalMs { get => maximumInterval ?? 1000.0 / Cps + JitterMs; set => maximumInterval = value; }
-    public KeyBinding Copy() => (KeyBinding)MemberwiseClone();
+    public double MinIntervalMs { get => minimumInterval ?? 1000.0 / Cps - JitterMs; set { minimumInterval = value; RangeChanged(); } }
+    public double MaxIntervalMs { get => maximumInterval ?? 1000.0 / Cps + JitterMs; set { maximumInterval = value; RangeChanged(); } }
+    [JsonIgnore] public double RepeatCps
+    {
+        get => 1000.0 / ((MinIntervalMs + MaxIntervalMs) / 2);
+        set { double jitter = RepeatJitterMs, center = 1000.0 / value; minimumInterval = center - jitter; maximumInterval = center + jitter; RangeChanged(); }
+    }
+    [JsonIgnore] public double RepeatJitterMs
+    {
+        get => (MaxIntervalMs - MinIntervalMs) / 2;
+        set { double center = (MinIntervalMs + MaxIntervalMs) / 2; minimumInterval = center - value; maximumInterval = center + value; RangeChanged(); }
+    }
+    public event PropertyChangedEventHandler? PropertyChanged;
+    private void RangeChanged()
+    {
+        foreach (string name in new[] { nameof(MinIntervalMs), nameof(MaxIntervalMs), nameof(RepeatCps), nameof(RepeatJitterMs) })
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+    public KeyBinding Copy() { var copy = (KeyBinding)MemberwiseClone(); copy.PropertyChanged = null; return copy; }
 }
 public sealed class Profile
 {
@@ -67,7 +84,7 @@ public sealed class Settings
             if (p is null || string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 80 || p.Bindings is null || p.Bindings.Count > 64)
                 throw new InvalidDataException("Profiles need a name and at most 64 bindings.");
             foreach (var b in p.Bindings)
-                if (b is null || ((b.Trigger is < 8 or > 254) && !MouseButtonTriggers.IsMouseTrigger(b.Trigger)) || b.Trigger == 0x7B || !Enum.IsDefined(b.Action) || b.Cps is < 1 or > 100 || b.JitterMs is < 0 or > 100 ||
+                if (b is null || ((b.Trigger is < 8 or > 254) && !MouseButtonTriggers.IsMouseTrigger(b.Trigger) && b.Trigger != LogitechG6Trigger.KeyCode) || b.Trigger == 0x7B || !Enum.IsDefined(b.Action) || b.Cps is < 1 or > 100 || b.JitterMs is < 0 or > 100 ||
                     !double.IsFinite(b.MinIntervalMs) || !double.IsFinite(b.MaxIntervalMs) || b.MinIntervalMs < 1 || b.MaxIntervalMs > 10000 || b.MinIntervalMs > b.MaxIntervalMs ||
                     (b.Action is MouseAction.RepeatLeft or MouseAction.RepeatRight && ClickDurationMs + 1 > b.MinIntervalMs))
                     throw new InvalidDataException("Use valid keys or Mouse X1/X2 (F12 reserved). Repeat delays must satisfy 1 ≤ minimum ≤ maximum ≤ 10000 ms; minimum must allow click duration plus 1 ms.");

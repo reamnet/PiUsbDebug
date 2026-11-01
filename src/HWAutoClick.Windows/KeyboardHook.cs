@@ -17,6 +17,12 @@ internal sealed class KeyboardHook : IDisposable
     private IntPtr hook;
     private uint threadId;
     private int recording;
+    private int useLogitechG6;
+    public bool UseLogitechG6
+    {
+        get => Volatile.Read(ref useLogitechG6) != 0;
+        set { if (Interlocked.Exchange(ref useLogitechG6, value ? 1 : 0) != (value ? 1 : 0)) WakeInput(); }
+    }
     private Exception? startError;
     private bool mouseInputAvailable;
     public bool MouseInputAvailable => Volatile.Read(ref mouseInputAvailable);
@@ -32,8 +38,9 @@ internal sealed class KeyboardHook : IDisposable
         thread.Start(); ready.Wait();
         if (startError is not null) throw new InvalidOperationException("Global keyboard hook could not start.", startError);
     }
-    public void RecordNextKey() { engine.Stop(); pullDown.Stop(); Interlocked.Exchange(ref recording, 1); }
-    public void CancelRecording() => Interlocked.Exchange(ref recording, 0);
+    public void RecordNextKey() { engine.Stop(); pullDown.Stop(); Interlocked.Exchange(ref recording, 1); WakeInput(); }
+    public void CancelRecording() { Interlocked.Exchange(ref recording, 0); WakeInput(); }
+    private void WakeInput() => PostThreadMessage(threadId, RawMouseInput.PulseMessage, UIntPtr.Zero, IntPtr.Zero);
     private void Run()
     {
         threadId = GetCurrentThreadId();
@@ -44,7 +51,8 @@ internal sealed class KeyboardHook : IDisposable
         if (!registered) log.Write("Emergency hotkey registration conflicts with another application; keyboard-hook fallback remains active.");
         if (startError is not null) { if (registered) UnregisterHotKey(IntPtr.Zero, 1); ready.Set(); return; }
         RawMouseInput? mouse = null;
-        try { mouse = new(pullDown, isBoardMouse, log, threadId, (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), false), Monitor); Volatile.Write(ref mouseInputAvailable, true); }
+        try { mouse = new(pullDown, isBoardMouse, log, threadId, (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), false), Monitor,
+            () => UseLogitechG6 || Volatile.Read(ref recording) != 0); Volatile.Write(ref mouseInputAvailable, true); }
         catch (Exception e) { log.Write($"Physical mouse monitoring unavailable; pull-down disabled: {e.Message}"); }
         using var movement = new MotionScheduler(pullDown, log);
         ready.Set();

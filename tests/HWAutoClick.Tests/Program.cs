@@ -182,6 +182,7 @@ ProgrammingTests.Run(Check);
 MotionSmoothnessTests.Run(Check);
 await RepeatInputTests.Run(Check);
 HidCaptureTests.Run(Check);
+LogitechG6Tests.Run(Check);
 Console.WriteLine($"{passed} checks passed.");
 
 sealed class FakeKeyboard : IKeyboardSink

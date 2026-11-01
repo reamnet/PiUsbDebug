@@ -26,7 +26,7 @@ The default binding is **End → LeftClick**, with a **5 ms** button hold.
 1. Select a binding row under **Input mapping**.
 2. Choose a **Trigger** key from the dropdown, or click **Record trigger** and press the desired key. Recording disables output while you choose.
 3. Select the **Mouse / key action**, such as LeftClick, RightClick, MiddleClick, a hold, a repeat action, or F24.
-4. Set the click duration. For repeat actions, set **Min delay (ms)** and **Max delay (ms)** (for example 80–120). The shortest interval must allow duration plus 1 ms; equal limits give fixed timing.
+4. Set the click duration. For **Auto-click Left/Right (while held)**, set **CPS** and **Random ±ms**, or the linked **Min delay (ms)** / **Max delay (ms)** (for example 80–120). The shortest interval must allow duration plus 1 ms; equal limits give fixed timing.
 5. Turn on **Enable mappings**, then click **Apply & save**.
 
 For an ordinary click, one key-down sends one click command. Keeping the key held does not repeat it. Release and press again for another click. If Logitech G HUB emits separate down/up pairs repeatedly, those are separate logical presses; configure G HUB accordingly.
@@ -37,7 +37,7 @@ Use **Add binding** for additional keys. Each enabled binding in a profile needs
 
 ## Inspect G6/G7 and hold to repeat
 
-Open **Input monitor** to inspect standard mouse buttons, mapped F13–F24/navigation keys, and read-only Logitech vendor HID report bytes/usage IDs exposed by Windows. Opening it pauses mappings. Proprietary reports are not automatically labeled as G6/G7; internal functions may send no report. Choose **Mouse X1/X2** when those events appear, or map G6/G7 to held keys in G HUB. Select RepeatLeft/RepeatRight and a min/max delay range, Apply and enable mappings. Hold to repeat; release cancels waiting/unsent repeats. See [the detailed guide](mouse-input.md) for capture limitations, G HUB down/up setup, and testing.
+Open **Input monitor** to inspect standard mouse buttons, mapped F13–F24/navigation keys, and read-only Logitech vendor HID report bytes/usage IDs exposed by Windows. Opening it pauses mappings. The supplied C547 G6 report can be selected via **Record trigger** or the named Logitech G6 entry. G7/other proprietary reports are not automatically labeled; internal functions may send no report. Choose **Mouse X1/X2** when those events appear, or map G6/G7 to held keys in G HUB. Select **Auto-click Left/Right (while held)** and configure CPS/randomness or min/max delay, Apply and enable mappings. Hold to repeat; release cancels waiting/unsent repeats. See [the detailed guide](mouse-input.md) for capture limitations, G HUB down/up setup, and testing.
 
 ## Send F24 and record it in G HUB
 

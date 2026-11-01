@@ -1,5 +1,9 @@
 # Validation report
 
+## Captured G6 binding update
+
+Full Release cross-build passes with zero warnings/errors; **173 host checks** pass, including replay of the supplied C547 G6 press/release reports, receiver/usage/header rejection, duplicate handling, conservative unknown-state release, removal/rediscovery clearing, release beyond the eight-report logging limit, immediate first request, cancellation, and linked CPS/randomness/min/max controls. The existing **55 firmware simulations** remain unchanged. The user supplied live Windows HID logs; this validates the evidence used for the profile, not the new binding's end-to-end execution. Windows Record trigger, continuous vendor HID routing, and physical timing/click delivery still need user acceptance. Firmware is unchanged.
+
 ## Input capture and repeat delay update
 
 Full Release cross-build passes with zero warnings/errors; **153 host checks** cover explicit/legacy repeat ranges, interval bounds, cancellation and stale pending requests, native X1/X2 ownership/removal, input-monitor bounds/pause behavior, HID report length/overflow/truncation checks, and Windows x64 native layouts. The existing **55 firmware simulations** remain unchanged. Real Windows Raw Input/Logitech HID discovery and report capture, proprietary G6/G7 semantics, native repeat waitable-timer cadence, and physical click delivery remain **UNRUN**. No claim is made that G6/G7 expose distinct vendor reports or that raw bytes are decoded as those buttons. See [mouse-input.md](mouse-input.md) for testing and setup.

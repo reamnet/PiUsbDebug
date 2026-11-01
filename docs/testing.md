@@ -80,3 +80,13 @@ With the updated app and existing movement-capable firmware (no reflash), compar
 5. Save/restart/export/import ranges, then import an older CPS-only config and confirm its previous rate is retained. Verify ranges are independent per binding. Measure actual input/USB timings if needed; configured delay ranges are requests, not guaranteed host/device delivery intervals. No board reflash should be needed.
 
 These Windows/G502/physical timing checks remain unrun here; model/ABI tests do not establish device behavior.
+
+
+## Captured C547 G6 acceptance
+
+1. Update the app without reflashing. Select a row, Record trigger, press/release G6 and verify Logitech G6 (C547 captured HID) appears. Repeat with the input monitor closed and open. If a G HUB keyboard assignment wins the recording race, select the named G6 entry directly.
+2. Choose Auto-click Left (while held), CPS 10, Random ±ms 3. Verify linked min/max 97–103 ms; editing bounds to 80–120 should display CPS 10 / randomness 20. Apply, check row On and Enable mappings. Press G6 and confirm the first click is requested without a repeat wait, then continuous clicks until release. Check Auto-click Right similarly.
+3. Confirm the monitor is not required for normal use and that closing/pausing diagnostic capture does not disable an already configured G6 binding. Test save/restart/import, recording onto a new disabled row, and enabling while held (release and press again before use).
+4. Test unknown same-stream states/combined buttons, unrelated notifications, receiver removal/reconnect, Apply/profile changes, and emergency stop. No stale repeat burst should replay. G7 is not supported by this profile; collect its separate press/release reports before adding it. Measure actual OS/USB timing if necessary; there is no zero-latency or human-input guarantee.
+
+The supplied G6 bytes are replayed in automated tests. These live Windows/new-binding cases remain unrun in the cloud.

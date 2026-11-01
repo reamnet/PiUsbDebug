@@ -35,7 +35,7 @@ public partial class MainWindow : Window
     private sealed record ActionChoice(MouseAction Value, string Name);
     private static readonly KeyChoice[] Keys = Enumerable.Range(8, 247).Where(v => v != 0x7B)
         .Select(v => new KeyChoice(v, KeyInterop.KeyFromVirtualKey(v).ToString()))
-        .Where(k => k.Name != "None").Concat([new KeyChoice(5, "Mouse X1 (Back)"), new KeyChoice(6, "Mouse X2 (Forward)")])
+        .Where(k => k.Name != "None").Concat([new KeyChoice(5, "Mouse X1 (Back)"), new KeyChoice(6, "Mouse X2 (Forward)"), new KeyChoice(LogitechG6Trigger.KeyCode, LogitechG6Trigger.Name)])
         .DistinctBy(k => k.Name).OrderBy(k => k.Name).ToArray();
     private static string KeyName(int code) => Keys.FirstOrDefault(k => k.Code == code)?.Name ?? KeyInterop.KeyFromVirtualKey(code).ToString();
     public MainWindow(bool startup)
@@ -69,6 +69,7 @@ public partial class MainWindow : Window
             Notice.Text = armed ? "Pull-down armed. Enable mappings, then press a fresh left+right mouse chord." : "Pull-down off.";
         });
         hook.Recorded += key => Dispatcher.BeginInvoke(() => CompleteRecording(key));
+        hook.UseLogitechG6 = settings.Current.Bindings.Any(b => b.Enabled && b.Trigger == LogitechG6Trigger.KeyCode);
         connection.Paired += (id, port) => Dispatcher.BeginInvoke(() =>
         {
             if (exiting) return;
@@ -79,9 +80,10 @@ public partial class MainWindow : Window
         KeyColumn.ItemsSource = Keys;
         ActionColumn.ItemsSource = Enum.GetValues<MouseAction>().Select(a => new ActionChoice(a, a switch
         {
+            MouseAction.RepeatLeft => "Auto-click Left (while held)", MouseAction.RepeatRight => "Auto-click Right (while held)",
             MouseAction.SoftwareF24 => "F24 (software)", MouseAction.BoardF24 => "F24 (board)", _ => a.ToString()
         })).ToArray();
-        PullHotkey.ItemsSource = Keys.Where(k => !MouseButtonTriggers.IsMouseTrigger(k.Code)).ToArray();
+        PullHotkey.ItemsSource = Keys.Where(k => k.Code is >= 8 and <= 254).ToArray();
         LoadControls();
         Notice.Text = problem ?? "Flash the board using Firmware setup. Enable mappings when you are ready.";
         tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Application, Text = "HWAutoClick", Visible = true };
@@ -123,9 +125,15 @@ public partial class MainWindow : Window
         PullEnabledBox.IsChecked = settings.PullDown.Enabled; PullHotkey.SelectedValue = settings.PullDown.ToggleKey;
         PullSpeed.Text = settings.PullDown.CountsPerSecond.ToString(); PullVariation.Text = settings.PullDown.SpeedVariationPercent.ToString(); PullAngle.Text = settings.PullDown.AngleVariationDegrees.ToString();
         loading = false;
+        hook.UseLogitechG6 = settings.Current.Bindings.Any(b => b.Enabled && b.Trigger == LogitechG6Trigger.KeyCode);
     }
     private void StopOutputs() { Interlocked.Increment(ref f24Generation); engine.Stop(); pullDown.Stop(); }
-    private void ApplyOutputs() { Interlocked.Increment(ref f24Generation); engine.Configure(settings); pullDown.Configure(settings); }
+    private void ApplyOutputs()
+    {
+        Interlocked.Increment(ref f24Generation);
+        hook.UseLogitechG6 = settings.Current.Bindings.Any(b => b.Enabled && b.Trigger == LogitechG6Trigger.KeyCode);
+        engine.Configure(settings); pullDown.Configure(settings);
+    }
     private bool ReadControls()
     {
         if (!Bindings.CommitEdit(DataGridEditingUnit.Cell, true) || !Bindings.CommitEdit(DataGridEditingUnit.Row, true))
@@ -261,13 +269,14 @@ public partial class MainWindow : Window
     {
         if (Bindings.SelectedItem is not KeyBinding binding) { Notice.Text = "Select a binding to record its trigger."; return; }
         settings.Enabled = false; EnabledBox.IsChecked = false; recordingBinding = binding;
-        RecordButton.Content = "Press a key…"; hook.RecordNextKey();
+        RecordButton.Content = "Press your trigger…"; hook.RecordNextKey();
     }
     private void CompleteRecording(int key)
     {
         if (recordingBinding is not null) recordingBinding.Trigger = key;
         recordingBinding = null; RecordButton.Content = "Record trigger"; Bindings.Items.Refresh();
-        Notice.Text = "Trigger recorded. Apply and enable mappings when ready.";
+        hook.UseLogitechG6 = settings.Current.Bindings.Any(b => b.Enabled && b.Trigger == LogitechG6Trigger.KeyCode);
+        Notice.Text = $"Trigger recorded: {KeyName(key)}. Apply and enable mappings when ready.";
     }
     private void ProfileChanged(object sender, SelectionChangedEventArgs e)
     {

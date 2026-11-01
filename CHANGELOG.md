@@ -1,5 +1,13 @@
 # Changelog
 
+## Captured G6 recording and clearer auto-click controls
+
+- Added a named/recordable C547 G6 HID trigger matching the supplied 20-byte press/release pair, with exact source/header checks, duplicate suppression, release/removal cancellation, and conservative release on unknown states. G7/other layouts are not inferred.
+- HID input remains active while recording or when an enabled G6 binding is configured, independently of the diagnostic monitor.
+- Renamed RepeatLeft/RepeatRight in the action list to Auto-click Left/Right (while held); first requests are immediate, followed by the configured cadence.
+- Added linked CPS/randomness ±ms controls alongside min/max delay, with UI notifications and compatible saved bounds.
+- Added captured-report routing, release-after-log-limit, immediate first-request, and linked-control regression tests. Windows/G6 end-to-end recording and timing still require an on-PC check.
+
 ## Logitech input capture and repeat delay ranges
 
 - Added a bounded, in-memory input monitor for standard Raw Input mouse buttons, relevant key down/up events, and read-only Logitech vendor HID collections/report bytes/capabilities exposed by Windows. No driver installation, firmware access, HID++ writes, or automatic proprietary G6/G7 decoding.
