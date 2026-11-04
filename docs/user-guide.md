@@ -19,6 +19,14 @@ The EXE is self-contained and unsigned. No Windows security protections need to 
 
 Optional installation: run `install.ps1` from the extracted release package to copy it into your per-user Programs folder and add a Start menu shortcut. Administrator rights are not required. The supplied `uninstall.ps1` removes its startup/Start menu entries; settings and firmware are retained.
 
+## Pull-down presets
+
+The pull-down section has 12 programmable boxes in two rows of six below the manual speed and variation fields. To program a box, enter the desired **Speed**, **Speed variation**, and **Angle variation** above it, edit the box's name, then click its **Store manual** button. Each box keeps its own values.
+
+Click **Select** in a box to apply its values immediately. The selected box has a blue border and a **✓ Selected** label. Selecting another box switches presets; editing any manual value clears the highlight. Selection preserves the mapping and pull-down enable switches and requires a fresh left+right mouse-button chord before motion resumes.
+
+Use **Apply & save** to retain the names, values, and selected box across restarts. Presets also travel with settings export/import. Existing settings automatically receive 12 default boxes, with no preset selected. No firmware update is needed for presets.
+
 ## Configure a key to click
 
 The default binding is **End → LeftClick**, with a **5 ms** button hold.

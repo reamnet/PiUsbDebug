@@ -178,6 +178,7 @@ nativeCalls.Clear();
 var blockedSoftware = new HWAutoClick.Windows.SoftwareKeyboard(new Diagnostics(), (count, inputs, size) => { nativeCalls.Add(inputs); return 0; });
 Check(!blockedSoftware.TapF24() && nativeCalls.Count == 1, "Blocked software input reports failure without claiming delivery");
 
+PullDownPresetTests.Run(Check);
 ProgrammingTests.Run(Check);
 MotionSmoothnessTests.Run(Check);
 await RepeatInputTests.Run(Check);

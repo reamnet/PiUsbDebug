@@ -1,5 +1,10 @@
 # Validation report
 
+## Programmable pull-down presets update
+
+Release cross-build passes with zero warnings/errors; **200 host checks** and **55 firmware simulations** pass. Preset tests cover legacy settings, independent preset values, preserving arm/toggle/master settings, save/load persistence, and invalid preset data. The all-in-one installer and portable package include the new controls. Firmware 1.2.0, matching dependency sources, and the programmer are reused from the checksum-verified existing release; firmware was not recompiled or flashed for this app-only update. Windows preset layout/interaction, native installer execution, and physical USB acceptance remain **UNRUN** in this Linux environment.
+
+
 ## G6 combined-button fix
 
 Full Release cross-build passes with zero warnings/errors; **187 host checks** pass. The supplied combined reports (`00 02` = right, `02 02` = right+G6, then `00 02` = G6 released while right remains held) reproduce the old exact-report matching defect. The decoder now reads G6's independent bit, retaining the same receiver/header/length checks. Tests cover both press orders, ongoing timed clicks while right is held, no restart on right-button changes, and cancellation on G6 release. The existing **55 firmware simulations** remain unchanged. This is an app-only update; native/physical clicking still needs the user's on-PC verification. No board was reflashed here.

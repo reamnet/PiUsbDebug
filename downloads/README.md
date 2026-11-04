@@ -13,7 +13,7 @@ These archives are uploaded directly to the repository. They are not GitHub Rele
 
 Extract the entire Windows ZIP before launching `HWAutoClick.exe`. See the [user guide](../docs/user-guide.md) and [firmware upload guide](../docs/firmware-setup.md). The Pro Micro requires a deliberate firmware upload once; no board is flashed automatically. The app is unsigned. Software F24 works without reflashing; board F24 needs the included 1.2.0 firmware. Use the built-in five-second F24 helper to record a G HUB macro. Windows/G HUB capture and physical F24 delivery remain unrun in the cloud.
 
-Build validation: 187 host checks and 55 firmware simulations passed; Windows cross-build and actual AVR compile passed. Physical board and Windows UI/USB acceptance tests remain unrun. No claim of zero latency or universal application compatibility is made.
+Build validation: 200 host checks and 55 firmware simulations passed; Windows cross-build passed. This app-only rebuild reuses the checksum-verified existing firmware 1.2.0 and programmer payload; firmware was not recompiled. Physical board and Windows UI/USB acceptance tests remain unrun. No claim of zero latency or universal application compatibility is made.
 
 Verify a downloaded ZIP in PowerShell:
 
@@ -31,3 +31,5 @@ This app also includes [Logitech input capture and held-repeat delay ranges](../
 The supplied C547 G6 HID profile is now selectable/recordable. Choose **Auto-click Left/Right (while held)** and set linked **CPS / Random ±ms** or min/max delay. See [the G6 guide](../docs/mouse-input.md#use-the-captured-g6-report). No board reflash is needed; G7 still requires its own capture.
 
 The current build fixes G6 recognition with right-click/other mouse buttons held by reading G6's independent state bit. Existing G6/timing settings are retained; no re-recording or reflash is required.
+
+The current installer and portable package include **12 programmable pull-down presets**, arranged in two rows of six below the manual settings. Edit the names, use **Store manual** to program each box, and **Select** to apply and highlight it. **Apply & save** retains the presets. No board reflash is needed.

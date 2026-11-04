@@ -1,5 +1,11 @@
 # Changelog
 
+## Programmable pull-down presets
+
+- Added 12 named pull-down preset boxes in two rows of six below the manual settings. Each stores speed, speed variation, and angle variation.
+- Select applies a preset and highlights it; Store manual programs a box from the fields above. Apply & save retains names, values, and selection, including export/import.
+- Existing settings receive default presets. This app-only update requires no board reflash.
+
 ## G6 with other held mouse buttons
 
 - Fixed G6 recognition while right-click or other buttons are held: the decoder now tests G6's independent state bit instead of comparing the whole button-state report.

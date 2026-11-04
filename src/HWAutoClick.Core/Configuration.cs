@@ -53,6 +53,27 @@ public sealed class PullDownSettings
             throw new InvalidDataException("Pull-down needs a toggle key other than F12, speed 1–1000 HID counts/s, speed variation 0–50%, and angle 0–15 degrees.");
     }
 }
+public sealed class PullDownPreset
+{
+    public string Name { get; set; } = "Preset";
+    public int CountsPerSecond { get; set; } = 30;
+    public int SpeedVariationPercent { get; set; } = 15;
+    public int AngleVariationDegrees { get; set; } = 3;
+    public bool Matches(PullDownSettings value) => CountsPerSecond == value.CountsPerSecond &&
+        SpeedVariationPercent == value.SpeedVariationPercent && AngleVariationDegrees == value.AngleVariationDegrees;
+    public void ApplyTo(PullDownSettings value)
+    {
+        value.CountsPerSecond = CountsPerSecond;
+        value.SpeedVariationPercent = SpeedVariationPercent;
+        value.AngleVariationDegrees = AngleVariationDegrees;
+    }
+    public void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(Name) || Name.Length > 40)
+            throw new InvalidDataException("Pull-down preset names need 1–40 characters.");
+        var value = new PullDownSettings(); ApplyTo(value); value.Validate();
+    }
+}
 public sealed class Settings
 {
     public int Version { get; set; } = 1;
@@ -69,11 +90,18 @@ public sealed class Settings
     public int ActiveProfile { get; set; }
     public List<Profile> Profiles { get; set; } = [new()];
     public PullDownSettings PullDown { get; set; } = new();
+    public List<PullDownPreset> PullDownPresets { get; set; } = Enumerable.Range(1, 12)
+        .Select(i => new PullDownPreset { Name = $"Preset {i}" }).ToList();
+    public int? SelectedPullDownPreset { get; set; }
     [JsonIgnore] public Profile Current => Profiles[ActiveProfile];
     public void Validate()
     {
         if (PullDown is null) throw new InvalidDataException("Pull-down settings cannot be null.");
         PullDown.Validate();
+        if (PullDownPresets is null || PullDownPresets.Count != 12 || PullDownPresets.Any(p => p is null) ||
+            SelectedPullDownPreset is < 0 or >= 12)
+            throw new InvalidDataException("Use exactly 12 pull-down presets and a valid preset selection.");
+        foreach (var preset in PullDownPresets) preset.Validate();
         if (Version != 1 || ClickDurationMs is < 1 or > 1000 || StartupDelaySeconds is < 0 or > 600)
             throw new InvalidDataException("Use configuration v1, click duration 1–1000 ms, startup delay 0–600 seconds.");
         if (DeviceId is 0 or uint.MaxValue) throw new InvalidDataException("Invalid paired board ID.");

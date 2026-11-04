@@ -124,8 +124,79 @@ public partial class MainWindow : Window
         DurationBox.Text = settings.ClickDurationMs.ToString(); DelayBox.Text = settings.StartupDelaySeconds.ToString();
         PullEnabledBox.IsChecked = settings.PullDown.Enabled; PullHotkey.SelectedValue = settings.PullDown.ToggleKey;
         PullSpeed.Text = settings.PullDown.CountsPerSecond.ToString(); PullVariation.Text = settings.PullDown.SpeedVariationPercent.ToString(); PullAngle.Text = settings.PullDown.AngleVariationDegrees.ToString();
+        if (settings.SelectedPullDownPreset is int selected && !settings.PullDownPresets[selected].Matches(settings.PullDown)) settings.SelectedPullDownPreset = null;
+        RefreshPullPresets();
         loading = false;
         hook.UseLogitechG6 = settings.Current.Bindings.Any(b => b.Enabled && b.Trigger == LogitechG6Trigger.KeyCode);
+    }
+    private void RefreshPullPresets()
+    {
+        PullPresetGrid.Children.Clear();
+        for (int i = 0; i < settings.PullDownPresets.Count; i++)
+        {
+            int index = i;
+            var preset = settings.PullDownPresets[i];
+            bool selected = settings.SelectedPullDownPreset == i;
+            var panel = new StackPanel { Margin = new Thickness(5) };
+            var name = new TextBox { MaxLength = 40, ToolTip = $"Preset {i + 1} name" };
+            name.SetBinding(TextBox.TextProperty, new System.Windows.Data.Binding(nameof(PullDownPreset.Name))
+            { Source = preset, UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged });
+            panel.Children.Add(name);
+            var select = new Button
+            {
+                Content = $"{(selected ? "✓ Selected" : "Select")}\n{preset.CountsPerSecond} counts/s\n{preset.SpeedVariationPercent}% · {preset.AngleVariationDegrees}°",
+                Padding = new Thickness(4, 8, 4, 8),
+                ToolTip = "Apply this preset's speed and variations. A fresh mouse-button chord is required."
+            };
+            select.Click += (_, _) => SelectPullPreset(index);
+            panel.Children.Add(select);
+            var store = new Button { Content = "Store manual", Padding = new Thickness(2, 6, 2, 6), FontSize = 12 };
+            store.Click += (_, _) => StorePullPreset(index);
+            panel.Children.Add(store);
+            PullPresetGrid.Children.Add(new Border
+            {
+                Child = panel, CornerRadius = new CornerRadius(6), Margin = new Thickness(3),
+                BorderThickness = new Thickness(selected ? 2 : 1),
+                BorderBrush = new System.Windows.Media.SolidColorBrush(selected ? System.Windows.Media.Color.FromRgb(143, 196, 255) : System.Windows.Media.Color.FromRgb(69, 80, 99)),
+                Background = new System.Windows.Media.SolidColorBrush(selected ? System.Windows.Media.Color.FromRgb(46, 67, 94) : System.Windows.Media.Color.FromRgb(27, 34, 46))
+            });
+        }
+    }
+    private void PullManualChanged(object sender, TextChangedEventArgs e)
+    {
+        if (loading || settings.SelectedPullDownPreset is null) return;
+        settings.SelectedPullDownPreset = null;
+        RefreshPullPresets();
+    }
+    private void SelectPullPreset(int index)
+    {
+        var preset = settings.PullDownPresets[index];
+        loading = true;
+        PullSpeed.Text = preset.CountsPerSecond.ToString();
+        PullVariation.Text = preset.SpeedVariationPercent.ToString();
+        PullAngle.Text = preset.AngleVariationDegrees.ToString();
+        loading = false;
+        if (!ReadControls()) { settings.SelectedPullDownPreset = null; RefreshPullPresets(); return; }
+        settings.SelectedPullDownPreset = index;
+        ApplyOutputs();
+        RefreshPullPresets();
+        Notice.Text = $"Selected {preset.Name}. Release both mouse buttons before a fresh chord. Apply & save keeps this selection.";
+    }
+    private void StorePullPreset(int index)
+    {
+        try
+        {
+            if (!int.TryParse(PullSpeed.Text, out int speed) || !int.TryParse(PullVariation.Text, out int variation) || !int.TryParse(PullAngle.Text, out int angle))
+                throw new InvalidDataException("Enter whole numbers for pull-down speed and variations.");
+            var preset = new PullDownPreset { Name = settings.PullDownPresets[index].Name, CountsPerSecond = speed,
+                SpeedVariationPercent = variation, AngleVariationDegrees = angle };
+            preset.Validate();
+            settings.PullDownPresets[index] = preset;
+            if (settings.SelectedPullDownPreset == index && !preset.Matches(settings.PullDown)) settings.SelectedPullDownPreset = null;
+            RefreshPullPresets();
+            Notice.Text = $"Stored manual values in {preset.Name}. Apply & save keeps your presets.";
+        }
+        catch (Exception error) { Notice.Text = error.Message; }
     }
     private void StopOutputs() { Interlocked.Increment(ref f24Generation); engine.Stop(); pullDown.Stop(); }
     private void ApplyOutputs()
@@ -148,7 +219,9 @@ public partial class MainWindow : Window
             if (!int.TryParse(PullSpeed.Text, out int speed) || !int.TryParse(PullVariation.Text, out int variation) || !int.TryParse(PullAngle.Text, out int angle) || PullHotkey.SelectedValue is not int toggleKey)
                 throw new InvalidDataException("Enter whole numbers for pull-down speed, variation, and angle, and select a toggle key.");
             settings.PullDown = new() { Enabled = PullEnabledBox.IsChecked == true, CountsPerSecond = speed, SpeedVariationPercent = variation, AngleVariationDegrees = angle, ToggleKey = toggleKey };
-            settings.Validate(); return true;
+            settings.Validate();
+            if (settings.SelectedPullDownPreset is int selected && !settings.PullDownPresets[selected].Matches(settings.PullDown)) settings.SelectedPullDownPreset = null;
+            return true;
         }
         catch (Exception e) { StopOutputs(); Notice.Text = e.Message; return false; }
     }
