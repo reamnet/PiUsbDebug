@@ -24,7 +24,7 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
             enabled = settings.Enabled;
         }
     }
-    public void Key(int key, bool down, long timestamp = 0)
+    public void Key(int key, bool down, long timestamp = 0, bool trackOnly = false)
     {
         lock (gate)
         {
@@ -39,7 +39,7 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
                 }
                 return;
             }
-            if (!downKeys.Add(key) || !enabled) return;
+            if (!downKeys.Add(key) || !enabled || trackOnly) return;
             var b = Array.Find(bindings, b => b.Trigger == key);
             if (b is null) return;
             if (timestamp == 0) timestamp = Stopwatch.GetTimestamp();

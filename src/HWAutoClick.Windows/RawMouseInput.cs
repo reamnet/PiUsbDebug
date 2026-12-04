@@ -27,7 +27,8 @@ internal sealed class RawMouseInput : IDisposable
     private int captureVersion = -1;
     private readonly IntPtr window;
     private readonly Timer pulse;
-    public RawMouseInput(PullDownEngine engine, Func<string, bool> isBoard, Diagnostics log, uint threadId, Action<int, bool> trigger, InputMonitor monitor, Func<bool> needsHidTrigger)
+    public RawMouseInput(PullDownEngine engine, Func<string, bool> isBoard, Diagnostics log, uint threadId,
+        Action<int, bool> trigger, Action<int, bool> hidTrigger, InputMonitor monitor, Func<bool> needsHidTrigger)
     {
         this.engine = engine; this.isBoard = isBoard; this.log = log;
         triggers = new(trigger); this.monitor = monitor;
@@ -39,7 +40,7 @@ internal sealed class RawMouseInput : IDisposable
         {
             DestroyWindow(window); throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
         }
-        hidCapture = new(window, monitor, trigger);
+        hidCapture = new(window, monitor, hidTrigger);
         engine.PumpAlive(Stopwatch.GetTimestamp());
         pulse = new Timer(_ => PostThreadMessage(threadId, PulseMessage, UIntPtr.Zero, IntPtr.Zero), null, 100, 100);
     }

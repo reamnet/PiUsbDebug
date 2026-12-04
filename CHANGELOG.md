@@ -1,5 +1,10 @@
 # Changelog
 
+## Direct Logitech HID trigger capture
+
+- Added **Capture HID trigger** to Mappings and Input monitor. A supported C547 G6 press updates the selected binding or creates a disabled binding when no row is selected.
+- HID-only recording ignores G HUB keystrokes and standard mouse events. Open Input monitor from Mappings to inspect raw input while recording.
+
 ## Direct upload to recognized clone bootloaders
 
 - AVRDUDE opens a recognized Caterina bootloader directly when it appears at the board’s USB socket. This avoids a separate serial probe when the running sketch and bootloader advertise different USB IDs.

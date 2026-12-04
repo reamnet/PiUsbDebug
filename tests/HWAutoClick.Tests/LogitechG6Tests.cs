@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text.Json;
 using System.Collections.Concurrent;
 using HWAutoClick.Core;
+using HWAutoClick.Windows;
 
 static class LogitechG6Tests
 {
@@ -9,6 +10,7 @@ static class LogitechG6Tests
     {
         byte[] press = Convert.FromHexString("11010C0002000000000000000000000000000000");
         byte[] release = Convert.FromHexString("11010C0000000000000000000000000000000000");
+        CheckRecorder(check, press, release);
         var edges = new List<(int Key, bool Down)>();
         var g6 = new LogitechG6Trigger((key, down) => edges.Add((key, down)));
         void Report(byte[] data, long device = 1) => g6.Process(device, 0x046D, 0xC547, 0xFF00, 2, data);
@@ -108,6 +110,52 @@ static class LogitechG6Tests
         Combined(rightOnly);
         check(pendingClick.Cancellation.IsCancellationRequested && combinedDelay.Cancellation.IsCancellationRequested, "G6 release with right still held cancels the repeat and unsent click");
     }
+
+    private static void CheckRecorder(Action<bool, string> check, byte[] press, byte[] release)
+    {
+        var recorder = new TriggerRecorder();
+        recorder.Start(1, hidOnly: true);
+        check(!recorder.TryRecord(down: true, isHid: false, out _) &&
+            !recorder.TryRecord(down: false, isHid: true, out _) && recorder.IsActive,
+            "HID capture waits through keyboard, ordinary mouse, and HID release events");
+
+        var captured = new List<(long Id, int Key)>();
+        var decoder = new LogitechG6Trigger((key, down) =>
+        {
+            if (recorder.TryRecord(down, isHid: true, out long id)) captured.Add((id, key));
+        });
+        decoder.Process(1, 0x046D, 0xC547, 0xFF00, 2, press);
+        decoder.Process(1, 0x046D, 0xC547, 0xFF00, 2, release);
+        decoder.Process(1, 0x046D, 0xC547, 0xFF00, 2, press);
+        check(captured.SequenceEqual(new[] { (1L, LogitechG6Trigger.KeyCode) }) && !recorder.IsActive,
+            "A native C547 G6 press records one binding even after non-HID events arrive first");
+
+        recorder.Start(2, hidOnly: false);
+        check(recorder.TryRecord(down: true, isHid: false, out long requestId) && requestId == 2,
+            "General recording still accepts a keyboard or standard mouse trigger");
+        recorder.Start(3, hidOnly: true);
+        recorder.Cancel();
+        check(!recorder.TryRecord(down: true, isHid: true, out _), "Canceling capture drops later HID events");
+
+        var binding = new KeyBinding();
+        string? updatedProperty = null;
+        binding.PropertyChanged += (_, args) => updatedProperty = args.PropertyName;
+        binding.Trigger = captured.Single().Key;
+        check(binding.Trigger == LogitechG6Trigger.KeyCode && updatedProperty == nameof(KeyBinding.Trigger),
+            "Assigning the captured trigger updates the existing grid row");
+
+        var sink = new FakeSink();
+        using var engine = new BindingEngine(sink);
+        engine.Configure(new Settings { Enabled = true, Profiles = [new() { Bindings = [binding] }] });
+        sink.Clear();
+        engine.Key(binding.Trigger, true, trackOnly: true);
+        engine.Key(binding.Trigger, true);
+        check(sink.Commands.Count == 0, "Tracking a recorded press cannot fire an action or replay a still-held trigger");
+        engine.Key(binding.Trigger, false);
+        engine.Key(binding.Trigger, true);
+        check(sink.Commands.Count == 1, "The next fresh press can fire the recorded binding");
+    }
+
     private sealed class PendingDelay : IRepeatDelay
     {
         public bool Requested;

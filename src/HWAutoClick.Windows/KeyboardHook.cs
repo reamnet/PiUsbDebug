@@ -16,7 +16,7 @@ internal sealed class KeyboardHook : IDisposable
     private readonly ManualResetEventSlim ready = new(false);
     private IntPtr hook;
     private uint threadId;
-    private int recording;
+    private readonly TriggerRecorder recorder = new();
     private int useLogitechG6;
     public bool UseLogitechG6
     {
@@ -28,7 +28,7 @@ internal sealed class KeyboardHook : IDisposable
     public bool MouseInputAvailable => Volatile.Read(ref mouseInputAvailable);
     public int LastKey;
     public InputMonitor Monitor { get; } = new();
-    public event Action<int>? Recorded;
+    public event Action<long, int>? Recorded;
     public event Action? Emergency;
     public event Action<bool>? PullDownToggled;
     public KeyboardHook(BindingEngine engine, PullDownEngine pullDown, Func<string, bool> isBoardMouse, Diagnostics log)
@@ -38,8 +38,8 @@ internal sealed class KeyboardHook : IDisposable
         thread.Start(); ready.Wait();
         if (startError is not null) throw new InvalidOperationException("Global keyboard hook could not start.", startError);
     }
-    public void RecordNextKey() { engine.Stop(); pullDown.Stop(); Interlocked.Exchange(ref recording, 1); WakeInput(); }
-    public void CancelRecording() { Interlocked.Exchange(ref recording, 0); WakeInput(); }
+    public void RecordNextTrigger(long id, bool hidOnly) { recorder.Start(id, hidOnly); WakeInput(); }
+    public void CancelRecording() { recorder.Cancel(); WakeInput(); }
     private void WakeInput() => PostThreadMessage(threadId, RawMouseInput.PulseMessage, UIntPtr.Zero, IntPtr.Zero);
     private void Run()
     {
@@ -51,8 +51,14 @@ internal sealed class KeyboardHook : IDisposable
         if (!registered) log.Write("Emergency hotkey registration conflicts with another application; keyboard-hook fallback remains active.");
         if (startError is not null) { if (registered) UnregisterHotKey(IntPtr.Zero, 1); ready.Set(); return; }
         RawMouseInput? mouse = null;
-        try { mouse = new(pullDown, isBoardMouse, log, threadId, (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), false), Monitor,
-            () => UseLogitechG6 || Volatile.Read(ref recording) != 0); Volatile.Write(ref mouseInputAvailable, true); }
+        try
+        {
+            mouse = new(pullDown, isBoardMouse, log, threadId,
+                (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), false),
+                (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), false, isHid: true),
+                Monitor, () => UseLogitechG6 || recorder.IsActive);
+            Volatile.Write(ref mouseInputAvailable, true);
+        }
         catch (Exception e) { log.Write($"Physical mouse monitoring unavailable; pull-down disabled: {e.Message}"); }
         using var movement = new MotionScheduler(pullDown, log);
         ready.Set();
@@ -66,7 +72,7 @@ internal sealed class KeyboardHook : IDisposable
         }
         finally { mouse?.Dispose(); Volatile.Write(ref mouseInputAvailable, false); if (registered) UnregisterHotKey(IntPtr.Zero, 1); UnhookWindowsHookEx(hook); }
     }
-    private void EmergencyStop() { engine.Stop(); pullDown.Stop(); Emergency?.Invoke(); }
+    private void EmergencyStop() { recorder.Cancel(); engine.Stop(); pullDown.Stop(); Emergency?.Invoke(); }
     private IntPtr OnKey(int code, IntPtr message, IntPtr data)
     {
         if (code >= 0)
@@ -88,15 +94,18 @@ internal sealed class KeyboardHook : IDisposable
         }
         return CallNextHookEx(hook, code, message, data); // Always preserve normal input, including injected key events.
     }
-    private void HandleInput(int key, bool down, long timestamp, bool ownOutput)
+    private void HandleInput(int key, bool down, long timestamp, bool ownOutput, bool isHid = false)
     {
         Volatile.Write(ref LastKey, key);
         if (down && key == 0x7B && (GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x12) & 0x8000) != 0) EmergencyStop();
-        else if (down && Volatile.Read(ref recording) != 0)
+        else if (ownOutput) return;
+        else if (recorder.IsActive)
         {
-            if (key != 0x7B) { Interlocked.Exchange(ref recording, 0); Recorded?.Invoke(key); }
+            // Track held keys while output is paused so enabling still requires a fresh press.
+            engine.Key(key, down, timestamp, trackOnly: true);
+            if (key != 0x7B && recorder.TryRecord(down, isHid, out long id)) Recorded?.Invoke(id, key);
         }
-        else if (!ownOutput)
+        else
         {
             bool wasArmed = pullDown.Armed;
             if (!pullDown.ToggleKey(key, down)) engine.Key(key, down, timestamp);

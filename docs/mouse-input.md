@@ -2,7 +2,7 @@
 
 ## Use the captured G6 report
 
-The supplied press/release reports from receiver **046D:C547**, usage **FF00:0002**, are supported as **Logitech G6 (C547 captured HID)**. Update the app, select a binding row, click **Record trigger**, then press and release G6. It should fill that named trigger; you can also choose it directly from the Trigger dropdown. If G HUB also sends an assigned key and the recorder catches that first, choose the named G6 entry directly. No hex pasting or G HUB reassignment is needed when the same vendor reports remain exposed.
+The supplied press/release reports from receiver **046D:C547**, usage **FF00:0002**, are supported as **Logitech G6 (C547 captured HID)**. In **Mappings**, select an existing binding and click **Capture HID trigger**, then press and release G6. You can start the same capture from **Input monitor**. With no row selected, a successful capture creates a new disabled binding. This capture listens for the native HID press even when G HUB also sends an assigned keystroke. You can also select the named G6 entry directly in the **Trigger** dropdown.
 
 Choose **Auto-click Left (while held)** or **Auto-click Right (while held)** in **Mouse / key action**. Set **CPS** and **Random ±ms** (for example 10 CPS and ±3 ms). These stay linked to **Min delay / Max delay** (97–103 ms in that example). Check the row's **On** box and **Enable mappings**, then Apply & save. Press G6 for an immediate first request followed by continuous timed clicks; release to cancel. The input monitor does not need to stay open. Existing board firmware remains compatible.
 
@@ -10,7 +10,7 @@ This is a captured-profile decoder, not a universal Logitech firmware decoder. I
 
 ## What can be collected
 
-Open **Input monitor** in HWAutoClick. This pauses mappings for inspection and starts an in-memory capture of:
+Open **Mappings → Input monitor** in HWAutoClick. This pauses mappings for inspection and starts an in-memory capture of:
 
 - Standard Windows Raw Input mouse-button edges (left/right/middle/X1/X2), with the reported device path. Board-generated mouse events are labeled separately and excluded from native side-button triggers.
 - Relevant keyboard down/up events (F13–F24 and navigation keys such as End/Home). The monitor distinguishes injected input and this app's tagged software F24 output. These keyboard events do not identify which physical mouse caused a G HUB assignment.

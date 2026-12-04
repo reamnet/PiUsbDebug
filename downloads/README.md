@@ -13,7 +13,7 @@ These archives are uploaded directly to the repository. They are not GitHub Rele
 
 Extract the entire Windows ZIP before launching `HWAutoClick.exe`. See the [user guide](../docs/user-guide.md) and [firmware upload guide](../docs/firmware-setup.md). The Pro Micro requires a deliberate firmware upload once; no board is flashed automatically. The app is unsigned. Software F24 works without reflashing; board F24 needs the included 1.2.0 firmware. Use the built-in five-second F24 helper to record a G HUB macro. Windows/G HUB capture and physical F24 delivery remain unrun in the cloud.
 
-Build validation passed 225 host checks and 58 firmware simulations. The Windows solution cross-built, and the bundled Pro Micro firmware was compiled from the matching 1.2.1 source. The setup EXE includes the board upgrader with direct upload to recognized Caterina bootloaders, the controller, and an optional desktop shortcut. Windows UI, native reconnect, and physical USB checks remain unrun.
+Build validation passed 232 host checks and 58 firmware simulations. The Windows solution cross-built, and the bundled Pro Micro firmware was compiled from the matching 1.2.1 source. The setup EXE includes the controller with **Capture HID trigger**, the board upgrader, and an optional desktop shortcut. Live Windows HID capture needs a test with the receiver.
 
 Verify a downloaded ZIP in PowerShell:
 

@@ -27,9 +27,11 @@ public partial class MainWindow : Window
     private int f24Generation, scheduledF24Generation, f24Seconds;
     private bool scheduledBoardF24;
     private bool loading, exiting, firmwareProgramming;
-    private KeyBinding? recordingBinding;
+    private sealed record Recording(long Id, KeyBinding? Binding, bool HidOnly);
+    private Recording? recording;
+    private long nextRecordingId;
     private SerialDevice[] lastDevices = [];
-    private Window? inputMonitorWindow;
+    private InputMonitorWindow? inputMonitorWindow;
     public bool StartHidden => settings.StartMinimized;
     private sealed record KeyChoice(int Code, string Name);
     private sealed record ActionChoice(MouseAction Value, string Name);
@@ -73,7 +75,7 @@ public partial class MainWindow : Window
             settings.PullDown.Enabled = armed; PullEnabledBox.IsChecked = armed;
             Notice.Text = armed ? "Pull-down armed. Enable mappings, then press a fresh left+right mouse chord." : "Pull-down off.";
         });
-        hook.Recorded += key => Dispatcher.BeginInvoke(() => CompleteRecording(key));
+        hook.Recorded += (id, key) => Dispatcher.BeginInvoke(() => CompleteRecording(id, key));
         hook.UseLogitechG6 = settings.Current.Bindings.Any(b => b.Enabled && b.Trigger == LogitechG6Trigger.KeyCode);
         connection.Paired += (id, port) => Dispatcher.BeginInvoke(() =>
         {
@@ -205,7 +207,13 @@ public partial class MainWindow : Window
         }
         catch (Exception error) { Notice.Text = error.Message; }
     }
-    private void StopOutputs() { Interlocked.Increment(ref f24Generation); engine.Stop(); pullDown.Stop(); }
+    private void StopOutputs()
+    {
+        CancelRecording();
+        Interlocked.Increment(ref f24Generation);
+        engine.Stop();
+        pullDown.Stop();
+    }
     private void ApplyOutputs()
     {
         Interlocked.Increment(ref f24Generation);
@@ -214,7 +222,8 @@ public partial class MainWindow : Window
     }
     private bool ReadControls()
     {
-        if (!Bindings.CommitEdit(DataGridEditingUnit.Cell, true) || !Bindings.CommitEdit(DataGridEditingUnit.Row, true))
+        CancelRecording();
+        if (!CommitBindingEdit())
         { StopOutputs(); Notice.Text = "Finish or correct the binding edit first."; return false; }
         try
         {
@@ -237,7 +246,6 @@ public partial class MainWindow : Window
         if (!ReadControls()) return;
         try
         {
-            hook.CancelRecording(); RecordButton.Content = "Record trigger";
             ApplyOutputs(); connection.Settings(settings.AutoConnect, settings.DeviceId); log.Enabled = settings.DebugLogging;
             StartupManager.SetEnabled(settings.StartWithWindows); ConfigStore.Save(ConfigPath, settings);
             Notice.Text = $"Applied and saved to {ConfigPath}";
@@ -255,7 +263,6 @@ public partial class MainWindow : Window
             return;
         }
         if (!ReadControls()) { StopOutputs(); EnabledBox.IsChecked = false; settings.Enabled = false; return; }
-        hook.CancelRecording(); RecordButton.Content = "Record trigger";
         ApplyOutputs();
         Notice.Text = enabled ? "Mappings enabled. Ctrl+Alt+F12 stops output." : "Mappings disabled; release-all requested.";
     }
@@ -264,7 +271,6 @@ public partial class MainWindow : Window
     {
         StopOutputs(); settings.Enabled = false; EnabledBox.IsChecked = false;
         settings.PullDown.Enabled = false; PullEnabledBox.IsChecked = false;
-        hook.CancelRecording(); RecordButton.Content = "Record trigger";
         Notice.Text = "Emergency stop: mappings disabled and release-all requested. Firmware also enforces a heartbeat timeout.";
         log.Write("Emergency stop");
     }
@@ -343,25 +349,97 @@ public partial class MainWindow : Window
     { Interlocked.Increment(ref f24Generation); f24Timer.Stop(); F24Status.Text = "Scheduled F24 canceled."; }
     private void AddBindingClick(object sender, RoutedEventArgs e)
     {
+        CancelRecording();
+        if (!CommitBindingEdit()) { Notice.Text = "Finish or correct the binding edit first."; return; }
+        if (settings.Current.Bindings.Count >= 64) { Notice.Text = "This profile already has 64 bindings."; return; }
         settings.Current.Bindings.Add(new() { Enabled = false }); Bindings.Items.Refresh();
         Bindings.SelectedItem = settings.Current.Bindings.Last();
     }
     private void RemoveBindingClick(object sender, RoutedEventArgs e)
     {
+        if (!CommitBindingEdit()) { Notice.Text = "Finish or correct the binding edit first."; return; }
         if (Bindings.SelectedItem is KeyBinding binding) { StopOutputs(); settings.Current.Bindings.Remove(binding); Bindings.Items.Refresh(); }
     }
-    private void RecordClick(object sender, RoutedEventArgs e)
+
+    private bool CommitBindingEdit() => Bindings.CommitEdit(DataGridEditingUnit.Cell, true) &&
+        Bindings.CommitEdit(DataGridEditingUnit.Row, true);
+
+    private void RecordClick(object sender, RoutedEventArgs e) => ToggleRecording(hidOnly: false);
+    private void HidCaptureClick(object sender, RoutedEventArgs e) => ToggleRecording(hidOnly: true);
+
+    private void ToggleRecording(bool hidOnly)
     {
-        if (Bindings.SelectedItem is not KeyBinding binding) { Notice.Text = "Select a binding to record its trigger."; return; }
-        settings.Enabled = false; EnabledBox.IsChecked = false; recordingBinding = binding;
-        RecordButton.Content = "Press your trigger…"; hook.RecordNextKey();
+        if (recording?.HidOnly == hidOnly)
+        {
+            CancelRecording();
+            Notice.Text = "Trigger capture canceled. Mappings are paused.";
+            inputMonitorWindow?.SetRecording(false, Notice.Text);
+            return;
+        }
+        BeginRecording(hidOnly);
     }
-    private void CompleteRecording(int key)
+
+    private void BeginRecording(bool hidOnly)
     {
-        if (recordingBinding is not null) recordingBinding.Trigger = key;
-        recordingBinding = null; RecordButton.Content = "Record trigger"; Bindings.Items.Refresh();
-        hook.UseLogitechG6 = settings.Current.Bindings.Any(b => b.Enabled && b.Trigger == LogitechG6Trigger.KeyCode);
-        Notice.Text = $"Trigger recorded: {KeyName(key)}. Apply and enable mappings when ready.";
+        var binding = Bindings.SelectedItem as KeyBinding;
+        if (binding is null && !hidOnly) { Notice.Text = "Select a binding to record its trigger."; return; }
+        if (hidOnly && !hook.MouseInputAvailable)
+        {
+            Notice.Text = "Windows Raw Input is unavailable. See Settings → Diagnostics.";
+            inputMonitorWindow?.SetRecording(false, Notice.Text);
+            return;
+        }
+        if (binding is null && settings.Current.Bindings.Count >= 64)
+        {
+            Notice.Text = "Select an existing binding. This profile already has 64 bindings.";
+            inputMonitorWindow?.SetRecording(false, Notice.Text);
+            return;
+        }
+        if (!CommitBindingEdit())
+        {
+            Notice.Text = "Finish or correct the binding edit first.";
+            inputMonitorWindow?.SetRecording(false, Notice.Text);
+            return;
+        }
+
+        SetEnabled(false);
+        if (hidOnly) OpenInputMonitor().ResumeCapture();
+        recording = new(++nextRecordingId, binding, hidOnly);
+        Bindings.IsReadOnly = true;
+        RecordButton.Content = hidOnly ? "Record trigger" : "Cancel recording";
+        HidRecordButton.Content = hidOnly ? "Cancel HID capture" : "Capture HID trigger";
+        Notice.Text = hidOnly ? "Press and release Logitech G6." : "Press the trigger for this binding.";
+        inputMonitorWindow?.SetRecording(hidOnly, Notice.Text);
+        hook.RecordNextTrigger(recording.Id, hidOnly);
+    }
+
+    private void CancelRecording()
+    {
+        if (recording is null) return;
+        hook.CancelRecording();
+        recording = null;
+        Bindings.IsReadOnly = false;
+        RecordButton.Content = "Record trigger";
+        HidRecordButton.Content = "Capture HID trigger";
+        inputMonitorWindow?.SetRecording(false, "");
+    }
+
+    private void CompleteRecording(long id, int key)
+    {
+        if (exiting || recording is not { } active || active.Id != id) return;
+        var binding = active.Binding;
+        CancelRecording();
+        if (binding is null)
+        {
+            binding = new() { Enabled = false, Trigger = key };
+            settings.Current.Bindings.Add(binding);
+            Bindings.Items.Refresh();
+        }
+        else binding.Trigger = key;
+        Bindings.SelectedItem = binding;
+        Bindings.ScrollIntoView(binding);
+        Notice.Text = $"Captured {KeyName(key)}. Review the action, turn the row on, then enable mappings and save.";
+        inputMonitorWindow?.SetRecording(false, Notice.Text);
     }
     private void ProfileChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -413,11 +491,30 @@ public partial class MainWindow : Window
     }
     private void InputMonitorClick(object sender, RoutedEventArgs e)
     {
-        if (inputMonitorWindow is not null) { inputMonitorWindow.Activate(); return; }
-        SetEnabled(false); hook.CancelRecording(); recordingBinding = null; RecordButton.Content = "Record trigger";
-        inputMonitorWindow = new InputMonitorWindow(hook.Monitor) { Owner = this };
-        inputMonitorWindow.Closed += (_, _) => inputMonitorWindow = null;
-        inputMonitorWindow.Show(); Notice.Text = "Mappings paused for input inspection. Re-enable them when ready.";
+        if (inputMonitorWindow is null && recording is null) SetEnabled(false);
+        OpenInputMonitor();
+    }
+
+    private InputMonitorWindow OpenInputMonitor()
+    {
+        if (inputMonitorWindow is not null)
+        {
+            inputMonitorWindow.Activate();
+            return inputMonitorWindow;
+        }
+        var monitor = new InputMonitorWindow(hook.Monitor, () => ToggleRecording(hidOnly: true)) { Owner = this };
+        inputMonitorWindow = monitor;
+        monitor.Closed += (_, _) =>
+        {
+            inputMonitorWindow = null;
+            if (recording?.HidOnly == true)
+            {
+                CancelRecording();
+                Notice.Text = "HID capture canceled. Mappings are paused.";
+            }
+        };
+        monitor.Show();
+        return monitor;
     }
     private async void FirmwareClick(object sender, RoutedEventArgs e)
     {

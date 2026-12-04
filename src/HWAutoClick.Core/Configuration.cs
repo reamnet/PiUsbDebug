@@ -6,7 +6,17 @@ namespace HWAutoClick.Core;
 public enum MouseAction { LeftClick, RightClick, MiddleClick, HoldLeft, HoldRight, HoldMiddle, ReleaseAll, RepeatLeft, RepeatRight, SoftwareF24, BoardF24 }
 public sealed class KeyBinding : INotifyPropertyChanged
 {
-    public int Trigger { get; set; } = 0x23;
+    public int Trigger
+    {
+        get => trigger;
+        set
+        {
+            if (trigger == value) return;
+            trigger = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Trigger)));
+        }
+    }
+    private int trigger = 0x23;
     public MouseAction Action { get; set; } = MouseAction.LeftClick;
     public bool Enabled { get; set; } = true;
     public int Cps { get; set; } = 10;

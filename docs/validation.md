@@ -1,5 +1,9 @@
 # Validation report
 
+## Logitech HID capture and original controls
+
+The Windows solution builds with zero warnings and errors. The 232 managed checks include C547 G6 capture after keyboard input, one-shot recording, cancellation, and updating the binding row. A comparison with the pre-redesign XAML found all 28 named controls and 24 button handlers in the current window. The 58 firmware simulations passed. Live Raw Input and the recording workflow still need a Windows test with the Logitech receiver. [Acceptance steps](testing.md#captured-c547-g6-acceptance)
+
 ## Direct Caterina upload
 
 The managed suite covers the reported COM8 SparkFun application appearing as a COM4 Leonardo bootloader at the same USB socket. It also checks that unexpected USB IDs and different sockets cannot take the direct upload path and that a verification failure does not trigger a retry. The Windows build and 225 managed checks passed, along with 58 firmware simulations. An upload on the affected board still requires a physical test.

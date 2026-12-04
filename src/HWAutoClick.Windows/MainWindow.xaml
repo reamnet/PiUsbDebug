@@ -119,6 +119,9 @@
                                     <Button Content="Remove selected" Click="RemoveBindingClick"/>
                                     <Button x:Name="RecordButton" Content="Record trigger" Click="RecordClick"
                                             ToolTip="Record a keyboard key, Mouse X1/X2, or captured Logitech G6."/>
+                                    <Button x:Name="HidRecordButton" Content="Capture HID trigger" Click="HidCaptureClick"
+                                            ToolTip="Capture a supported Logitech HID button and bind it to the selected row or a new binding."/>
+                                    <Button Content="Input monitor" Click="InputMonitorClick"/>
                                     <Label Target="{Binding ElementName=DurationBox}" Content="Click duration (ms)"
                                            Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,2,0"/>
                                     <TextBox x:Name="DurationBox" Width="62"/>
