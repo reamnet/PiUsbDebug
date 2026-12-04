@@ -14,6 +14,7 @@ internal sealed class RawMouseInput : IDisposable
         [FieldOffset(0)] public uint Type;
         [FieldOffset(8)] public IntPtr Device;
         [FieldOffset(28)] public ushort Buttons;
+        [FieldOffset(30)] public short ButtonData;
     }
     private sealed class State(string path) { public readonly string Path = path; public byte Buttons; }
     private readonly Dictionary<IntPtr, State> mice = new();
@@ -80,9 +81,9 @@ internal sealed class RawMouseInput : IDisposable
             bool board = isBoard(state.Path) || state.Path.Contains("VID_1B4F&PID_9206", StringComparison.OrdinalIgnoreCase) ||
                 state.Path.Contains("VID_2341&PID_8036", StringComparison.OrdinalIgnoreCase) || state.Path.Contains("VID_2A03&PID_8036", StringComparison.OrdinalIgnoreCase);
             ushort flags = packet.Buttons;
-            monitor.Mouse(state.Path, flags, board);
+            monitor.Mouse(state.Path, flags, board, packet.ButtonData);
             if (board) { triggers.Remove(packet.Device.ToInt64()); engine.Remove(packet.Device.ToInt64()); return true; }
-            triggers.Process(packet.Device.ToInt64(), flags);
+            triggers.Process(packet.Device.ToInt64(), flags, packet.ButtonData);
             if ((flags & 0x0F) == 0) return true; // Movement alone must not rearm a chord after toggle/Apply/stop.
             if ((flags & 1) != 0) state.Buttons |= 1;
             if ((flags & 2) != 0) state.Buttons &= 0xFE;

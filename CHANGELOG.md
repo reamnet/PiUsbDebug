@@ -1,5 +1,10 @@
 # Changelog
 
+## Keyboard, mouse button, and wheel recording
+
+- **Record trigger** in Mappings and Input monitor binds keyboard keys, all five standard mouse buttons, wheel directions, and recognized Logitech HID presses. Recording with no selected row creates a disabled binding.
+- Wheel directions use a single-press action per detent. The monitor can display all keyboard events on request and keeps its history in memory.
+
 ## Direct Logitech HID trigger capture
 
 - Added **Capture HID trigger** to Mappings and Input monitor. A supported C547 G6 press updates the selected binding or creates a disabled binding when no row is selected.

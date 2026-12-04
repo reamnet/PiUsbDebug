@@ -82,11 +82,12 @@ With the updated app and existing movement-capable firmware (no reflash), compar
 
 ## Logitech input capture and held repeat acceptance
 
-1. Open Input monitor with mappings paused. Check mouse left/right/middle/X1/X2 edges, per-device paths, board-output labels, and F23/F24 or End/Home down/up events from G HUB. Confirm ordinary typed letters are absent from the key event view. Pause/restart/close and check capture lifecycle and bounded history.
+1. Open Input monitor with mappings paused. Check mouse left/right/middle/X1/X2 edges, wheel and tilt, per-device paths, board-output labels, and F23/F24 or End/Home down/up events from G HUB. Confirm ordinary keys appear only when **Show all keyboard keys** is checked. Pause, restart, and close to check the capture lifecycle and bounded history.
 2. Attach the G502 X LIGHTSPEED receiver and inspect vendor HID collection VID/PID, usage and report lengths. Press G6 and G7 separately; record any driver-delivered report bytes and press/release differences. If no events are exposed, record that result rather than inventing button codes. Confirm G HUB and other mouse functions continue to work without writes/exclusive opens. Test hotplug and restarting capture.
 3. Bind native Mouse X1/X2, or G HUB held keys, to RepeatLeft/RepeatRight. Set 80–120 ms and then 97–103 ms. Hold to repeat indefinitely, release to stop; a tap macro must not be treated as a held key. Check equal bounds for fixed timing and invalid/too-short/reversed ranges for understandable validation errors.
 4. Test two physical mice holding X1, release one, then remove the final owner. Test record-trigger, Apply, profile switch, disable, disconnect and emergency stop. Queued unsent repeat requests must be invalidated; a slow serial writer must not replay a backlog. An already transmitted command can complete.
 5. Save/restart/export/import ranges, then import an older CPS-only config and confirm its previous rate is retained. Verify ranges are independent per binding. Measure actual input/USB timings if needed; configured delay ranges are requests, not guaranteed host/device delivery intervals. No board reflash should be needed.
+6. From Mappings and the monitor, record a letter, a primary mouse button, and a wheel direction. Confirm the mouse click that starts recording leaves the recorder waiting. Verify click output from the Pro Micro cannot trigger the mouse binding and that wheel bindings accept single-press actions.
 
 These Windows/G502/physical timing checks remain unrun here; model/ABI tests do not establish device behavior.
 

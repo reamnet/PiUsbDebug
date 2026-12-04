@@ -47,7 +47,7 @@ Use **Add binding** for additional keys. Each enabled binding in a profile needs
 
 ## Inspect G6/G7 and hold to repeat
 
-Open **Mappings → Input monitor** to inspect standard mouse buttons, mapped F13–F24/navigation keys, and read-only Logitech vendor HID reports exposed by Windows. Opening it pauses mappings. Use **Capture HID trigger** from Mappings or the monitor and press G6 to bind the supported C547 report. Selecting a row updates that binding. Capturing with no row selected creates a disabled binding. **Record trigger** still accepts keyboard keys and standard mouse X1/X2 presses. Select **Auto-click Left/Right (while held)** and configure CPS/randomness or min/max delay, then enable mappings and save. Release the trigger to cancel pending repeats. [Detailed input guide](mouse-input.md)
+Open **Mappings → Input monitor** to inspect standard mouse buttons, wheel events, keyboard events, and read-only Logitech vendor HID reports exposed by Windows. Opening it pauses mappings. **Record trigger** binds a keyboard key, mouse button, wheel direction, or recognized Logitech HID press. Use **Capture HID trigger** for the C547 G6 report if G HUB also sends a keystroke. Selecting a row updates that binding. Capturing with no row selected creates a disabled binding. For held keys or buttons, select **Auto-click Left/Right (while held)** and configure the delay range. For the wheel, select a single-press action. Enable mappings and save when ready. [Detailed input guide](mouse-input.md)
 
 ## Send F24 and record it in G HUB
 

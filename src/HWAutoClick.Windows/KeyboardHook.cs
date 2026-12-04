@@ -17,6 +17,7 @@ internal sealed class KeyboardHook : IDisposable
     private IntPtr hook;
     private uint threadId;
     private readonly TriggerRecorder recorder = new();
+    private readonly HashSet<int> pressedKeyboardKeys = new();
     private int useLogitechG6;
     public bool UseLogitechG6
     {
@@ -38,7 +39,7 @@ internal sealed class KeyboardHook : IDisposable
         thread.Start(); ready.Wait();
         if (startError is not null) throw new InvalidOperationException("Global keyboard hook could not start.", startError);
     }
-    public void RecordNextTrigger(long id, bool hidOnly) { recorder.Start(id, hidOnly); WakeInput(); }
+    public void RecordNextTrigger(long id, bool hidOnly) { recorder.Start(id, hidOnly, Environment.TickCount); WakeInput(); }
     public void CancelRecording() { recorder.Cancel(); WakeInput(); }
     private void WakeInput() => PostThreadMessage(threadId, RawMouseInput.PulseMessage, UIntPtr.Zero, IntPtr.Zero);
     private void Run()
@@ -51,11 +52,12 @@ internal sealed class KeyboardHook : IDisposable
         if (!registered) log.Write("Emergency hotkey registration conflicts with another application; keyboard-hook fallback remains active.");
         if (startError is not null) { if (registered) UnregisterHotKey(IntPtr.Zero, 1); ready.Set(); return; }
         RawMouseInput? mouse = null;
+        int rawEventTime = 0;
         try
         {
             mouse = new(pullDown, isBoardMouse, log, threadId,
-                (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), false),
-                (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), false, isHid: true),
+                (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), rawEventTime, false),
+                (key, down) => HandleInput(key, down, Stopwatch.GetTimestamp(), rawEventTime, false, isHid: true),
                 Monitor, () => UseLogitechG6 || recorder.IsActive);
             Volatile.Write(ref mouseInputAvailable, true);
         }
@@ -67,7 +69,11 @@ internal sealed class KeyboardHook : IDisposable
             while (GetMessage(out var msg, IntPtr.Zero, 0, 0) > 0)
             {
                 if (msg.Id == 0x0312) EmergencyStop();
-                else mouse?.Process(msg.Id, msg.Hwnd, msg.WParam, msg.LParam);
+                else
+                {
+                    rawEventTime = unchecked((int)msg.Time);
+                    mouse?.Process(msg.Id, msg.Hwnd, msg.WParam, msg.LParam);
+                }
             }
         }
         finally { mouse?.Dispose(); Volatile.Write(ref mouseInputAvailable, false); if (registered) UnregisterHotKey(IntPtr.Zero, 1); UnhookWindowsHookEx(hook); }
@@ -87,23 +93,30 @@ internal sealed class KeyboardHook : IDisposable
                 {
                     bool ownOutput = k.Extra == SoftwareKeyboard.InputTag;
                     Monitor.Key((int)k.Vk, down, (k.Flags & 0x10) != 0, ownOutput);
-                    HandleInput((int)k.Vk, down, timestamp, ownOutput);
+                    int key = (int)k.Vk;
+                    bool freshPress = down;
+                    if (!ownOutput)
+                    {
+                        if (down) freshPress = pressedKeyboardKeys.Add(key);
+                        else pressedKeyboardKeys.Remove(key);
+                    }
+                    HandleInput(key, down, timestamp, unchecked((int)k.Time), ownOutput, freshPress: freshPress);
                 }
             }
             catch (Exception e) { engine.Stop(); pullDown.Stop(); log.Write($"Keyboard handling failed: {e.Message}"); }
         }
         return CallNextHookEx(hook, code, message, data); // Always preserve normal input, including injected key events.
     }
-    private void HandleInput(int key, bool down, long timestamp, bool ownOutput, bool isHid = false)
+    private void HandleInput(int key, bool down, long timestamp, int eventTime, bool ownOutput, bool isHid = false, bool freshPress = true)
     {
         Volatile.Write(ref LastKey, key);
         if (down && key == 0x7B && (GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x12) & 0x8000) != 0) EmergencyStop();
-        else if (ownOutput) return;
+        else if (ownOutput || !Settings.IsSupportedTrigger(key)) return;
         else if (recorder.IsActive)
         {
             // Track held keys while output is paused so enabling still requires a fresh press.
             engine.Key(key, down, timestamp, trackOnly: true);
-            if (key != 0x7B && recorder.TryRecord(down, isHid, out long id)) Recorded?.Invoke(id, key);
+            if (recorder.TryRecord(down && freshPress, isHid, eventTime, out long id)) Recorded?.Invoke(id, key);
         }
         else
         {

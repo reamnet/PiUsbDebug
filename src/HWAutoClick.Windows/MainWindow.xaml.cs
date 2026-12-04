@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Windows;
@@ -27,7 +28,7 @@ public partial class MainWindow : Window
     private int f24Generation, scheduledF24Generation, f24Seconds;
     private bool scheduledBoardF24;
     private bool loading, exiting, firmwareProgramming;
-    private sealed record Recording(long Id, KeyBinding? Binding, bool HidOnly);
+    private sealed record Recording(long Id, KeyBinding? Binding, bool HidOnly, bool CancelOnMonitorClose);
     private Recording? recording;
     private long nextRecordingId;
     private SerialDevice[] lastDevices = [];
@@ -35,11 +36,21 @@ public partial class MainWindow : Window
     public bool StartHidden => settings.StartMinimized;
     private sealed record KeyChoice(int Code, string Name);
     private sealed record ActionChoice(MouseAction Value, string Name);
-    private static readonly KeyChoice[] Keys = Enumerable.Range(8, 247).Where(v => v != 0x7B)
+    private static readonly KeyChoice[] KeyboardChoices = Enumerable.Range(1, 254).Where(Settings.IsKeyboardTrigger)
         .Select(v => new KeyChoice(v, KeyInterop.KeyFromVirtualKey(v).ToString()))
-        .Where(k => k.Name != "None").Concat([new KeyChoice(5, "Mouse X1 (Back)"), new KeyChoice(6, "Mouse X2 (Forward)"), new KeyChoice(LogitechG6Trigger.KeyCode, LogitechG6Trigger.Name)])
-        .DistinctBy(k => k.Name).OrderBy(k => k.Name).ToArray();
-    private static string KeyName(int code) => Keys.FirstOrDefault(k => k.Code == code)?.Name ?? KeyInterop.KeyFromVirtualKey(code).ToString();
+        .Where(k => k.Name != nameof(Key.None)).OrderBy(k => k.Name).ToArray();
+    private readonly ObservableCollection<KeyChoice> keys = new(KeyboardChoices
+        .Concat(MouseButtonTriggers.Buttons.Concat(MouseButtonTriggers.Wheels).Select(button => new KeyChoice(button.Key, $"Mouse {button.Name}")))
+        .Append(new KeyChoice(LogitechG6Trigger.KeyCode, LogitechG6Trigger.Name))
+        .OrderBy(key => key.Name));
+    private string KeyName(int code) => keys.FirstOrDefault(k => k.Code == code)?.Name ??
+        (Settings.IsKeyboardTrigger(code) ? $"Keyboard VK 0x{code:X2}" : "None");
+
+    private void EnsureTriggerChoice(int code)
+    {
+        if (Settings.IsKeyboardTrigger(code) && !keys.Any(k => k.Code == code))
+            keys.Add(new(code, KeyName(code)));
+    }
     public MainWindow(bool startup)
     {
         InitializeComponent();
@@ -85,13 +96,13 @@ public partial class MainWindow : Window
             try { ConfigStore.Save(ConfigPath, settings); }
             catch (Exception e) { Notice.Text = e.Message; }
         });
-        KeyColumn.ItemsSource = Keys;
+        KeyColumn.ItemsSource = keys;
         ActionColumn.ItemsSource = Enum.GetValues<MouseAction>().Select(a => new ActionChoice(a, a switch
         {
             MouseAction.RepeatLeft => "Auto-click Left (while held)", MouseAction.RepeatRight => "Auto-click Right (while held)",
             MouseAction.SoftwareF24 => "F24 (software)", MouseAction.BoardF24 => "F24 (board)", _ => a.ToString()
         })).ToArray();
-        PullHotkey.ItemsSource = Keys.Where(k => k.Code is >= 8 and <= 254).ToArray();
+        PullHotkey.ItemsSource = KeyboardChoices.Where(k => k.Code >= 8).ToArray();
         LoadControls();
         Notice.Text = problem ?? "For a new board, open Firmware setup under Board & F24.";
         tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Application, Text = "HWAutoClick", Visible = true };
@@ -124,6 +135,8 @@ public partial class MainWindow : Window
     private void LoadControls()
     {
         loading = true;
+        foreach (var binding in settings.Profiles.SelectMany(profile => profile.Bindings))
+            EnsureTriggerChoice(binding.Trigger);
         Profiles.ItemsSource = null; Profiles.ItemsSource = settings.Profiles; Profiles.SelectedIndex = settings.ActiveProfile;
         Bindings.ItemsSource = settings.Current.Bindings; ProfileName.Text = settings.Current.Name;
         EnabledBox.IsChecked = settings.Enabled; AutoBox.IsChecked = settings.AutoConnect;
@@ -367,48 +380,48 @@ public partial class MainWindow : Window
     private void RecordClick(object sender, RoutedEventArgs e) => ToggleRecording(hidOnly: false);
     private void HidCaptureClick(object sender, RoutedEventArgs e) => ToggleRecording(hidOnly: true);
 
-    private void ToggleRecording(bool hidOnly)
+    private void ToggleRecording(bool hidOnly, bool fromMonitor = false)
     {
         if (recording?.HidOnly == hidOnly)
         {
             CancelRecording();
             Notice.Text = "Trigger capture canceled. Mappings are paused.";
-            inputMonitorWindow?.SetRecording(false, Notice.Text);
+            inputMonitorWindow?.SetRecording(null, Notice.Text);
             return;
         }
-        BeginRecording(hidOnly);
+        BeginRecording(hidOnly, fromMonitor);
     }
 
-    private void BeginRecording(bool hidOnly)
+    private void BeginRecording(bool hidOnly, bool fromMonitor)
     {
         var binding = Bindings.SelectedItem as KeyBinding;
-        if (binding is null && !hidOnly) { Notice.Text = "Select a binding to record its trigger."; return; }
         if (hidOnly && !hook.MouseInputAvailable)
         {
             Notice.Text = "Windows Raw Input is unavailable. See Settings → Diagnostics.";
-            inputMonitorWindow?.SetRecording(false, Notice.Text);
+            inputMonitorWindow?.SetRecording(recording?.HidOnly, Notice.Text);
             return;
         }
         if (binding is null && settings.Current.Bindings.Count >= 64)
         {
             Notice.Text = "Select an existing binding. This profile already has 64 bindings.";
-            inputMonitorWindow?.SetRecording(false, Notice.Text);
+            inputMonitorWindow?.SetRecording(recording?.HidOnly, Notice.Text);
             return;
         }
         if (!CommitBindingEdit())
         {
             Notice.Text = "Finish or correct the binding edit first.";
-            inputMonitorWindow?.SetRecording(false, Notice.Text);
+            inputMonitorWindow?.SetRecording(recording?.HidOnly, Notice.Text);
             return;
         }
 
         SetEnabled(false);
-        if (hidOnly) OpenInputMonitor().ResumeCapture();
-        recording = new(++nextRecordingId, binding, hidOnly);
+        if (hidOnly) OpenInputMonitor();
+        inputMonitorWindow?.ResumeCapture();
+        recording = new(++nextRecordingId, binding, hidOnly, hidOnly || fromMonitor);
         Bindings.IsReadOnly = true;
         RecordButton.Content = hidOnly ? "Record trigger" : "Cancel recording";
         HidRecordButton.Content = hidOnly ? "Cancel HID capture" : "Capture HID trigger";
-        Notice.Text = hidOnly ? "Press and release Logitech G6." : "Press the trigger for this binding.";
+        Notice.Text = hidOnly ? "Press and release Logitech G6." : "Press a key or mouse button, or scroll the wheel.";
         inputMonitorWindow?.SetRecording(hidOnly, Notice.Text);
         hook.RecordNextTrigger(recording.Id, hidOnly);
     }
@@ -421,7 +434,7 @@ public partial class MainWindow : Window
         Bindings.IsReadOnly = false;
         RecordButton.Content = "Record trigger";
         HidRecordButton.Content = "Capture HID trigger";
-        inputMonitorWindow?.SetRecording(false, "");
+        inputMonitorWindow?.SetRecording(null, "");
     }
 
     private void CompleteRecording(long id, int key)
@@ -429,6 +442,7 @@ public partial class MainWindow : Window
         if (exiting || recording is not { } active || active.Id != id) return;
         var binding = active.Binding;
         CancelRecording();
+        EnsureTriggerChoice(key);
         if (binding is null)
         {
             binding = new() { Enabled = false, Trigger = key };
@@ -438,8 +452,9 @@ public partial class MainWindow : Window
         else binding.Trigger = key;
         Bindings.SelectedItem = binding;
         Bindings.ScrollIntoView(binding);
-        Notice.Text = $"Captured {KeyName(key)}. Review the action, turn the row on, then enable mappings and save.";
-        inputMonitorWindow?.SetRecording(false, Notice.Text);
+        string actionHint = MouseButtonTriggers.IsWheelTrigger(key) ? "Choose a single-press action." : "Review the action.";
+        Notice.Text = $"Captured {KeyName(key)}. {actionHint} Turn the row on, then enable mappings and save.";
+        inputMonitorWindow?.SetRecording(null, Notice.Text);
     }
     private void ProfileChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -502,15 +517,15 @@ public partial class MainWindow : Window
             inputMonitorWindow.Activate();
             return inputMonitorWindow;
         }
-        var monitor = new InputMonitorWindow(hook.Monitor, () => ToggleRecording(hidOnly: true)) { Owner = this };
+        var monitor = new InputMonitorWindow(hook.Monitor, hidOnly => ToggleRecording(hidOnly, fromMonitor: true)) { Owner = this };
         inputMonitorWindow = monitor;
         monitor.Closed += (_, _) =>
         {
             inputMonitorWindow = null;
-            if (recording?.HidOnly == true)
+            if (recording?.CancelOnMonitorClose == true)
             {
                 CancelRecording();
-                Notice.Text = "HID capture canceled. Mappings are paused.";
+                Notice.Text = "Trigger capture canceled. Mappings are paused.";
             }
         };
         monitor.Show();

@@ -1,5 +1,9 @@
 # Validation report
 
+## Keyboard, mouse button, and wheel recording
+
+The Windows solution builds with zero warnings and errors. The 242 managed checks cover primary mouse-button ownership, vertical and horizontal wheel input, saved bindings, optional keyboard logging, and filtering the mouse event that starts capture. The 58 firmware simulations passed. Live Windows input capture still needs a test with physical devices. [Acceptance steps](testing.md#logitech-input-capture-and-held-repeat-acceptance)
+
 ## Logitech HID capture and original controls
 
 The Windows solution builds with zero warnings and errors. The 232 managed checks include C547 G6 capture after keyboard input, one-shot recording, cancellation, and updating the binding row. A comparison with the pre-redesign XAML found all 28 named controls and 24 button handlers in the current window. The 58 firmware simulations passed. Live Raw Input and the recording workflow still need a Windows test with the Logitech receiver. [Acceptance steps](testing.md#captured-c547-g6-acceptance)

@@ -114,15 +114,15 @@ static class LogitechG6Tests
     private static void CheckRecorder(Action<bool, string> check, byte[] press, byte[] release)
     {
         var recorder = new TriggerRecorder();
-        recorder.Start(1, hidOnly: true);
-        check(!recorder.TryRecord(down: true, isHid: false, out _) &&
-            !recorder.TryRecord(down: false, isHid: true, out _) && recorder.IsActive,
+        recorder.Start(1, hidOnly: true, armedAt: 100);
+        check(!recorder.TryRecord(down: true, isHid: false, eventTime: 101, out _) &&
+            !recorder.TryRecord(down: false, isHid: true, eventTime: 101, out _) && recorder.IsActive,
             "HID capture waits through keyboard, ordinary mouse, and HID release events");
 
         var captured = new List<(long Id, int Key)>();
         var decoder = new LogitechG6Trigger((key, down) =>
         {
-            if (recorder.TryRecord(down, isHid: true, out long id)) captured.Add((id, key));
+            if (recorder.TryRecord(down, isHid: true, eventTime: 102, out long id)) captured.Add((id, key));
         });
         decoder.Process(1, 0x046D, 0xC547, 0xFF00, 2, press);
         decoder.Process(1, 0x046D, 0xC547, 0xFF00, 2, release);
@@ -130,12 +130,12 @@ static class LogitechG6Tests
         check(captured.SequenceEqual(new[] { (1L, LogitechG6Trigger.KeyCode) }) && !recorder.IsActive,
             "A native C547 G6 press records one binding even after non-HID events arrive first");
 
-        recorder.Start(2, hidOnly: false);
-        check(recorder.TryRecord(down: true, isHid: false, out long requestId) && requestId == 2,
+        recorder.Start(2, hidOnly: false, armedAt: 200);
+        check(recorder.TryRecord(down: true, isHid: false, eventTime: 201, out long requestId) && requestId == 2,
             "General recording still accepts a keyboard or standard mouse trigger");
-        recorder.Start(3, hidOnly: true);
+        recorder.Start(3, hidOnly: true, armedAt: 300);
         recorder.Cancel();
-        check(!recorder.TryRecord(down: true, isHid: true, out _), "Canceling capture drops later HID events");
+        check(!recorder.TryRecord(down: true, isHid: true, eventTime: 301, out _), "Canceling capture drops later HID events");
 
         var binding = new KeyBinding();
         string? updatedProperty = null;

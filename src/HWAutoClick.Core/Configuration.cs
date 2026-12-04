@@ -86,6 +86,10 @@ public sealed class PullDownPreset
 }
 public sealed class Settings
 {
+    public static bool IsKeyboardTrigger(int key) => key is 3 or (>= 8 and <= 254 and not 0x7B);
+    public static bool IsSupportedTrigger(int key) => IsKeyboardTrigger(key) ||
+        MouseButtonTriggers.IsMouseTrigger(key) || key == LogitechG6Trigger.KeyCode;
+
     public int Version { get; set; } = 1;
     public bool Enabled { get; set; }
     public bool AutoConnect { get; set; } = true;
@@ -122,10 +126,15 @@ public sealed class Settings
             if (p is null || string.IsNullOrWhiteSpace(p.Name) || p.Name.Length > 80 || p.Bindings is null || p.Bindings.Count > 64)
                 throw new InvalidDataException("Profiles need a name and at most 64 bindings.");
             foreach (var b in p.Bindings)
-                if (b is null || ((b.Trigger is < 8 or > 254) && !MouseButtonTriggers.IsMouseTrigger(b.Trigger) && b.Trigger != LogitechG6Trigger.KeyCode) || b.Trigger == 0x7B || !Enum.IsDefined(b.Action) || b.Cps is < 1 or > 100 || b.JitterMs is < 0 or > 100 ||
+            {
+                if (b is null || !IsSupportedTrigger(b.Trigger) || !Enum.IsDefined(b.Action) || b.Cps is < 1 or > 100 || b.JitterMs is < 0 or > 100 ||
                     !double.IsFinite(b.MinIntervalMs) || !double.IsFinite(b.MaxIntervalMs) || b.MinIntervalMs < 1 || b.MaxIntervalMs > 10000 || b.MinIntervalMs > b.MaxIntervalMs ||
                     (b.Action is MouseAction.RepeatLeft or MouseAction.RepeatRight && ClickDurationMs + 1 > b.MinIntervalMs))
-                    throw new InvalidDataException("Use valid keys or Mouse X1/X2 (F12 reserved). Repeat delays must satisfy 1 ≤ minimum ≤ maximum ≤ 10000 ms; minimum must allow click duration plus 1 ms.");
+                    throw new InvalidDataException("Choose a supported keyboard or mouse trigger. F12 is reserved. Repeat delays must be ordered within 1–10000 ms and allow click duration plus 1 ms.");
+                if (b.Enabled && MouseButtonTriggers.IsWheelTrigger(b.Trigger) &&
+                    b.Action is MouseAction.HoldLeft or MouseAction.HoldRight or MouseAction.HoldMiddle or MouseAction.RepeatLeft or MouseAction.RepeatRight)
+                    throw new InvalidDataException("Use a single-press action for a mouse wheel trigger.");
+            }
             if (p.Bindings.Where(b => b.Enabled).GroupBy(b => b.Trigger).Any(g => g.Count() > 1))
                 throw new InvalidDataException("Enabled bindings must have different trigger keys.");
             if (p.Bindings.Any(b => b.Enabled && b.Trigger == PullDown.ToggleKey))

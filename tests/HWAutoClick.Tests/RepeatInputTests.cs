@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using HWAutoClick.Core;
+using HWAutoClick.Windows;
 
 static class RepeatInputTests
 {
@@ -29,7 +30,9 @@ static class RepeatInputTests
         var restored = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(saved, ConfigStore.Options), ConfigStore.Options)!; restored.Validate();
         check(restored.Current.Bindings.Select(b => b.JitterMs).SequenceEqual(new[] { 3, 4 }) && restored.Current.Bindings.Select(b => b.Trigger).SequenceEqual(new[] { 5, 6 }), "Native side-button triggers and per-binding jitter survive JSON export/import");
         check(JsonSerializer.Deserialize<KeyBinding>("{}", ConfigStore.Options)!.JitterMs == 0, "Old bindings default to zero jitter");
-        Invalid(Config(new KeyBinding { Trigger = 4 }), "Unsupported mouse trigger codes remain invalid");
+        Invalid(Config(new KeyBinding { Trigger = 7 }), "Unsupported trigger codes remain invalid");
+        check(new[] { 0x03, 0x20, 0x41, 0xA3, 0xB3, 0xBA }.All(Settings.IsKeyboardTrigger) && !Settings.IsKeyboardTrigger(0x7B),
+            "Keyboard recording allows letters, modifiers, media keys and Ctrl+Break while reserving F12");
 
         var events = new List<(int Key, bool Down)>();
         var raw = new MouseButtonTriggers((key, down) => events.Add((key, down)));
@@ -44,10 +47,51 @@ static class RepeatInputTests
         raw.Remove(2);
         check(events.SequenceEqual(new[] { (5, true), (5, false) }), "Removing the final owner releases a held native trigger");
         events.Clear(); raw.Process(1, 0x3F);
-        check(events.Count == 0, "Ordinary left/right/middle buttons cannot trigger X1/X2 bindings");
+        check(events.SequenceEqual(new[] { (1, true), (1, false), (2, true), (2, false), (4, true), (4, false) }),
+            "Primary mouse buttons have distinct down/up edges");
+        events.Clear(); raw.Process(1, 0x01); raw.Process(2, 0x01); raw.Process(1, 0x02); raw.Remove(2);
+        check(events.SequenceEqual(new[] { (1, true), (1, false) }), "Primary buttons retain multi-mouse ownership through device removal");
+        events.Clear();
+        raw.Process(1, MouseButtonTriggers.VerticalWheel, 60);
+        raw.Process(2, MouseButtonTriggers.VerticalWheel, 60);
+        check(events.Count == 0, "Partial wheel steps accumulate separately for each mouse");
+        raw.Process(1, MouseButtonTriggers.VerticalWheel, 60);
+        raw.Process(1, MouseButtonTriggers.VerticalWheel, -120);
+        raw.Process(1, MouseButtonTriggers.HorizontalWheel, 120);
+        raw.Process(1, MouseButtonTriggers.HorizontalWheel, -120);
+        check(events.SequenceEqual(new[] { (MouseButtonTriggers.WheelUp, true), (MouseButtonTriggers.WheelUp, false),
+            (MouseButtonTriggers.WheelDown, true), (MouseButtonTriggers.WheelDown, false),
+            (MouseButtonTriggers.WheelRight, true), (MouseButtonTriggers.WheelRight, false),
+            (MouseButtonTriggers.WheelLeft, true), (MouseButtonTriggers.WheelLeft, false) }), "Wheel and tilt produce independent single-press triggers");
+        Invalid(Config(new KeyBinding { Trigger = MouseButtonTriggers.WheelUp, Action = MouseAction.RepeatLeft }),
+            "A wheel direction cannot use a held-repeat action");
+        Invalid(Config(new KeyBinding { Trigger = MouseButtonTriggers.WheelDown, Action = MouseAction.HoldLeft }),
+            "A wheel direction cannot use a hold action");
+
+        var recorder = new TriggerRecorder();
+        var captured = new List<int>();
+        int eventTime = int.MaxValue;
+        var captureMouse = new MouseButtonTriggers((key, down) =>
+        {
+            if (recorder.TryRecord(down, isHid: false, eventTime, out _)) captured.Add(key);
+        });
+        recorder.Start(1, hidOnly: false, armedAt: int.MaxValue);
+        captureMouse.Process(1, 0x03);
+        check(captured.Count == 0 && recorder.IsActive, "The click that arms recording cannot be captured from a queued Raw Input event");
+        eventTime = int.MinValue;
+        captureMouse.Process(1, 0x03);
+        check(captured.SequenceEqual(new[] { 1 }), "A fresh raw left press is captured across the Windows timestamp rollover");
 
         var sink = new FakeSink(); var clock = new ControlledDelay();
         using var engine = new BindingEngine(sink, repeatDelay: clock);
+        var mouseConfig = Config(new KeyBinding { Trigger = 1 }, new KeyBinding { Trigger = MouseButtonTriggers.WheelUp, Action = MouseAction.RightClick });
+        engine.Configure(JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(mouseConfig, ConfigStore.Options), ConfigStore.Options)!);
+        sink.Clear();
+        var boundMouse = new MouseButtonTriggers((key, down) => engine.Key(key, down));
+        boundMouse.Process(1, 0x03);
+        boundMouse.Process(1, MouseButtonTriggers.VerticalWheel, 240);
+        check(sink.Commands.Select(command => command.Op).SequenceEqual(new byte[] { (byte)'C', (byte)'R', (byte)'R' }),
+            "Saved left-button and wheel bindings execute one action per press or detent");
         engine.Configure(Config(new KeyBinding { Trigger = 0x87, Action = MouseAction.RepeatLeft, MinIntervalMs = 97, MaxIntervalMs = 103 }));
         sink.Clear(); engine.Key(0x87, true); engine.Key(0x87, true);
         var first = await clock.Next();
@@ -80,6 +124,11 @@ static class RepeatInputTests
         check(monitor.Snapshot().Contains("X1 / Back down") && monitor.Snapshot().Contains("F24 down") && monitor.Snapshot().Contains("F24 up"), "Input monitor distinguishes raw side buttons and remapped key down/up");
         monitor.Clear(); monitor.Key(0x41, true, false, false);
         check(monitor.Snapshot().Length == 0, "Input monitor does not capture normal typed letters");
+        monitor.ShowAllKeys = true;
+        monitor.Key(0x41, true, false, false); monitor.Key(0x41, false, false, false);
+        monitor.Mouse("mouse", MouseButtonTriggers.HorizontalWheel, false, 120);
+        check(monitor.Snapshot().Contains("A down") && monitor.Snapshot().Contains("A up") && monitor.Snapshot().Contains("Wheel right"),
+            "The monitor can show all detected keys and wheel movement on request");
         monitor.Mouse("Pro Micro", 1, true);
         check(monitor.Snapshot().Contains("board output"), "Input monitor labels generated board mouse events separately");
         for (int i = 0; i < 250; i++) monitor.Mouse("mouse", 0x100, false);
