@@ -45,10 +45,9 @@ public static class BoardProgramming
             bool changedIdentity = samePort && selected!.UsbIdentity is not null && !Same(selected.UsbIdentity, candidate.UsbIdentity);
             if (before.Any(p => Same(p.Port, candidate.Port)) && !returned && !changedIdentity) continue;
 
-            bool expectedLoader = expected is null ? IsBootloader(candidate.UsbIdentity) : Same(candidate.UsbIdentity, expected);
             // The sketch supplies its own VID/PID. A clone's factory loader can use a different one.
-            // A location-matched alternative or returning selected COM port needs an AVR109 signature probe.
-            if (!expectedLoader && !sameLocation && !returned) continue;
+            // Keep location-matched alternatives and a returning selected COM port eligible for inspection.
+            if (!IsRecognizedBootloaderFor(selected, candidate) && !sameLocation && !returned) continue;
             if (match is not null) throw new IOException("More than one possible bootloader appeared. Disconnect other boards and try again.");
             match = candidate.Port;
         }
@@ -58,6 +57,16 @@ public static class BoardProgramming
         // selected endpoint after a 1200-baud touch. Its application ID always requires an AVR109 signature.
         return now.FirstOrDefault(p => Same(p.Port, selected.Port) && Same(p.UsbIdentity, selected.UsbIdentity) &&
             Same(p.UsbLocation, selected.UsbLocation))?.Port;
+    }
+
+    public static bool IsRecognizedBootloaderFor(ProgrammingPort? application, ProgrammingPort candidate)
+    {
+        if (!IsBootloader(candidate.UsbIdentity)) return false;
+        bool sameSocket = application?.UsbLocation is not null && Same(application.UsbLocation, candidate.UsbLocation);
+        if (application?.UsbLocation is not null && candidate.UsbLocation is not null && !sameSocket) return false;
+
+        string? expected = BootloaderIdentity(application?.UsbIdentity);
+        return expected is null || Same(expected, candidate.UsbIdentity) || sameSocket;
     }
 
     public static string? PhysicalUsbLocation(string locationPaths)
@@ -77,6 +86,12 @@ public static class BoardProgramming
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
+    public static bool FailedToOpenUploadPort(string output) =>
+        output.Contains("cannot open port", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("cannot set buffers for", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("cannot set com-state for", StringComparison.OrdinalIgnoreCase) ||
+        output.Contains("cannot set initial timeout for", StringComparison.OrdinalIgnoreCase);
+
     public static string DescribeUploadFailure(string port, int exitCode, string output)
     {
         bool Contains(string value) => output.Contains(value, StringComparison.OrdinalIgnoreCase);
@@ -87,8 +102,8 @@ public static class BoardProgramming
             System.Text.RegularExpressions.RegexOptions.IgnoreCase);
         if (reportedSignature.Success && reportedSignature.Groups[1].Value.ToUpperInvariant() is not ("000000" or "FFFFFF" or "1E9587"))
             return $"The chip on {port} reported 0x{reportedSignature.Groups[1].Value}. Select the intended 5V/16MHz ATmega32U4 Pro Micro.";
-        if (Contains("cannot open port") || Contains("can't open device"))
-            return $"Could not open {port}. Close other serial tools, then click Wait for double-reset and reset the board when prompted.";
+        if (FailedToOpenUploadPort(output) || Contains("can't open device"))
+            return $"Windows exposed bootloader port {port}, but AVRDUDE could not open or configure it. Close other serial tools and retry Upgrade firmware.";
         if (Contains("signature") || Contains("butterfly_recv") || Contains("butterfly_send") ||
             Contains("unable to write") || Contains("initialization failed"))
             return $"The Caterina bootloader did not stay in communication on {port}. Click Wait for double-reset, then double-tap reset when prompted.";

@@ -1,5 +1,10 @@
 # Changelog
 
+## Direct upload to recognized clone bootloaders
+
+- AVRDUDE opens a recognized Caterina bootloader directly when it appears at the board’s USB socket. This avoids a separate serial probe when the running sketch and bootloader advertise different USB IDs.
+- A Windows port-open or configuration failure gets one retry if the same bootloader is still present. AVRDUDE checks the chip signature and verifies the firmware after writing.
+
 ## Bootloader discovery on clone boards
 
 - The upgrader follows a USB socket across application and bootloader COM changes. When a clone presents an unexpected identity, it checks the AVR109 ATmega32U4 signature before starting the upload.

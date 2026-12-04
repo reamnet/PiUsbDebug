@@ -54,6 +54,16 @@ static class ProgrammingTests
             "Composite application and bootloader resolve to the physical USB socket, excluding hub-only paths");
         check(BoardProgramming.FindBootloader(application, [application], [cloneLoader]) == "COM11",
             "SparkFun sketch on COM8 can lead to a Leonardo factory bootloader at the same USB socket");
+        var reportedLoader = cloneLoader with { Port = "COM4" };
+        check(BoardProgramming.FindBootloader(application, [application], [reportedLoader]) == "COM4" &&
+            BoardProgramming.IsRecognizedBootloaderFor(application, reportedLoader),
+            "The reported COM8-to-COM4 transition goes directly to AVRDUDE without opening a signature probe");
+        check(!BoardProgramming.IsRecognizedBootloaderFor(application, otherSocket) &&
+            !BoardProgramming.IsRecognizedBootloaderFor(application, reportedLoader with { UsbLocation = null }),
+            "A different bootloader USB ID requires the original physical socket for direct upload");
+        check(!BoardProgramming.IsRecognizedBootloaderFor(application, reportedLoader with { UsbIdentity = "VID_1234&PID_5678" }) &&
+            !BoardProgramming.IsRecognizedBootloaderFor(application, application),
+            "Unknown USB IDs and the application port still require a read-only probe");
         check(BoardProgramming.FindBootloader(application, [application], [otherSocket]) is null &&
             BoardProgramming.FindBootloader(application, [application], [otherSocket with { UsbIdentity = boot.UsbIdentity }]) is null,
             "Another physical socket cannot match even with the expected bootloader VID/PID");
@@ -77,6 +87,10 @@ static class ProgrammingTests
             "A real signature mismatch takes precedence over bootloader cleanup errors");
         check(BoardProgramming.DescribeUploadFailure("COM8", 1, "Verification error\n" + transportFailure).Contains("Read-back verification failed"),
             "A post-write verification error takes precedence over bootloader cleanup errors");
+        check(BoardProgramming.FailedToOpenUploadPort("Error: cannot open port COM4: A device attached to the system is not functioning.") &&
+            BoardProgramming.FailedToOpenUploadPort("Error: cannot set com-state for COM4") &&
+            !BoardProgramming.FailedToOpenUploadPort("Verification error\n" + transportFailure),
+            "Only pre-programming serial setup failures qualify for retrying the same bootloader port");
         var args = BoardProgramming.UploadArguments("C:/a path/avrdude.conf", "C:/a path/firmware.hex", "COM12");
         check(args.Contains("flash:w:C:/a path/firmware.hex:i") && args.Contains("atmega32u4") && args.Contains("avr109") && args.Contains("-D") && !args.Any(a => a is "-V" or "-F" or "-e") && !args.Any(a => a.Contains("eeprom", StringComparison.OrdinalIgnoreCase)), "Upload arguments retain signature/read-back verification and avoid EEPROM/fuse/chip erase");
         Reject(() => BoardProgramming.UploadArguments("config", "hex", "COM1 -F"), "Malformed COM port rejected");

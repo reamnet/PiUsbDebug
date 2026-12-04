@@ -1,5 +1,9 @@
 # Validation report
 
+## Direct Caterina upload
+
+The managed suite covers the reported COM8 SparkFun application appearing as a COM4 Leonardo bootloader at the same USB socket. It also checks that unexpected USB IDs and different sockets cannot take the direct upload path and that a verification failure does not trigger a retry. The Windows build and 225 managed checks passed, along with 58 firmware simulations. An upload on the affected board still requires a physical test.
+
 ## Clone bootloader discovery
 
 The managed suite includes a COM8 SparkFun application reappearing as a Leonardo bootloader at the same physical USB socket. Additional checks cover a different socket, reused COM numbers, the 8 MHz exclusion, and the read-only AVR109 signature. Windows USB timing and an actual upload on the reporting board require hardware acceptance.

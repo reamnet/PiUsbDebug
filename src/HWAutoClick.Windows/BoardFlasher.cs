@@ -24,12 +24,12 @@ internal static class BoardFlasher
         if (mode != UpgradeMode.WaitForReset && (current is null || !string.Equals(current.UsbIdentity, selected?.UsbIdentity, StringComparison.OrdinalIgnoreCase)))
             throw new IOException("The selected port disappeared or changed. Click Wait for double-reset to catch the next bootloader port.");
 
-        string port;
+        ProgrammingPort bootloader;
         if (mode == UpgradeMode.SelectedBootloader || (mode == UpgradeMode.Automatic && BoardProgramming.IsBootloader(current?.UsbIdentity)))
         {
             if (BoardProgramming.BootloaderIdentity(current!.UsbIdentity) is not null)
                 throw new IOException("The selected COM port is running the application. Use Upgrade firmware or Wait for double-reset.");
-            port = current.Port;
+            bootloader = current;
         }
         else
         {
@@ -57,12 +57,31 @@ internal static class BoardFlasher
             }
             else status("Double-tap the board’s reset now. The upgrader is watching for its bootloader.", true);
 
-            port = await WaitForBootloader(current, before, automaticReset, waitCancellation, status, log).ConfigureAwait(false);
+            bootloader = await WaitForBootloader(current, before, automaticReset, waitCancellation, status, log).ConfigureAwait(false);
         }
 
+        string port = bootloader.Port;
         status($"Writing and verifying firmware {firmwareVersion} on {port}…", false);
         waitCancellation.ThrowIfCancellationRequested();
         log($"Programming {port}: ATmega32U4, firmware {firmwareVersion}. Signature and read-back verification enabled.");
+        var result = await Upload(root, port, log).ConfigureAwait(false);
+        // These failures occur before AVRDUDE sends any programming commands.
+        if (result.ExitCode != 0 && BoardProgramming.FailedToOpenUploadPort(result.Output))
+        {
+            await Task.Delay(300).ConfigureAwait(false);
+            if (ReadPorts().Contains(bootloader))
+            {
+                log($"Retrying {port} after Windows reported a port open or configuration error.");
+                result = await Upload(root, port, log).ConfigureAwait(false);
+            }
+        }
+        if (result.ExitCode != 0)
+            throw new IOException(BoardProgramming.DescribeUploadFailure(port, result.ExitCode, result.Output));
+        status($"Firmware {firmwareVersion} uploaded and verified. Wait for the application COM port before reconnecting.", false);
+    }
+
+    private static async Task<(int ExitCode, string Output)> Upload(string root, string port, Action<string> log)
+    {
         var start = new ProcessStartInfo(Path.Combine(root, "programmer", "avrdude.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -93,12 +112,10 @@ internal static class BoardFlasher
             throw new IOException("Upload timed out. The sketch may be incomplete. Retry with Wait for double-reset.");
         }
         string[] output = await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
-        if (process.ExitCode != 0)
-            throw new IOException(BoardProgramming.DescribeUploadFailure(port, process.ExitCode, string.Join("\n", output)));
-        status($"Firmware {firmwareVersion} uploaded and verified. Wait for the application COM port before reconnecting.", false);
+        return (process.ExitCode, string.Join("\n", output));
     }
 
-    private static async Task<string> WaitForBootloader(ProgrammingPort? selected, ProgrammingPort[] before, bool automaticReset,
+    private static async Task<ProgrammingPort> WaitForBootloader(ProgrammingPort? selected, ProgrammingPort[] before, bool automaticReset,
         CancellationToken cancellation, Action<string, bool> status, Action<string> log)
     {
         var elapsed = Stopwatch.StartNew();
@@ -135,14 +152,15 @@ internal static class BoardFlasher
             }
             if (candidate is not null)
             {
-                string? expected = BoardProgramming.BootloaderIdentity(selected?.UsbIdentity);
-                bool expectedLoader = expected is null ? BoardProgramming.IsBootloader(candidate.UsbIdentity) :
-                    string.Equals(candidate.UsbIdentity, expected, StringComparison.OrdinalIgnoreCase);
-                if (expectedLoader) return candidate.Port;
+                if (BoardProgramming.IsRecognizedBootloaderFor(selected, candidate))
+                {
+                    log($"Found recognized bootloader {candidate.UsbIdentity} on {candidate.Port}. Handing the port directly to AVRDUDE.");
+                    return candidate;
+                }
                 if (attempts < 3 && elapsed.Elapsed >= nextProbe)
                 {
                     attempts++;
-                    if (ProbeSignature(candidate.Port, log) && ReadPorts().Contains(candidate)) return candidate.Port;
+                    if (ProbeSignature(candidate.Port, log) && ReadPorts().Contains(candidate)) return candidate;
                     nextProbe = elapsed.Elapsed + TimeSpan.FromMilliseconds(450);
                 }
             }
