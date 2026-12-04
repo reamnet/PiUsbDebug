@@ -18,20 +18,26 @@ struct Click { uint8_t button; uint16_t duration; };
 Click queue[16];
 uint8_t head = 0, count = 0, manual = 0, active = 0;
 uint16_t defaultDuration = 5;
-uint32_t deadline = 0, nextStart = 0, lastContact = 0, manualSince = 0;
+uint32_t deadline = 0, releasedAt = 0, lastContact = 0, manualSince = 0;
+bool waitingForReportGap = false;
 uint32_t clicks = 0, errors = 0, overflow = 0;
 bool armed = false;
+
+void startReportGap() {
+  releasedAt = micros();
+  waitingForReportGap = true;
+}
 
 void releaseAll() {
   bool wasHeld = active || manual;
   Mouse.release(MOUSE_LEFT | MOUSE_RIGHT | MOUSE_MIDDLE);
   if (active == F24Key) keyboard.setPressed(false);
   active = manual = count = head = 0;
-  nextStart = micros() + (wasHeld ? 1000 : 0);
+  if (wasHeld) startReportGap();
 }
 void identify() {
   char id[9]; snprintf(id, sizeof(id), "%08lX", (unsigned long)boardId);
-  Serial.print(F("HWAC/1|1.2.0|")); Serial.print(id); Serial.print('|');
+  Serial.print(F("HWAC/1|1.2.1|")); Serial.print(id); Serial.print('|');
   Serial.print(clicks); Serial.print('|'); Serial.print(errors + parser.errors); Serial.print('|'); Serial.print(overflow); Serial.print('|'); Serial.println(armed ? 1 : 0);
 }
 bool buttonMask(uint16_t value) { return value == 1 || value == 2 || value == 4; }
@@ -64,7 +70,7 @@ void command(uint8_t op, uint16_t value) {
   }
   if (op == 'U' && buttonMask(value)) {
     manual &= ~value;
-    if (!(active & value)) { Mouse.release(value); nextStart = micros() + 1000; }
+    if (!(active & value)) { Mouse.release(value); startReportGap(); }
     return;
   }
   if (op == 'C' || op == 'R' || op == 'M' || op == 'F') {
@@ -80,9 +86,12 @@ void tick() {
   uint32_t now = micros();
   if (active && (int32_t)(now - deadline) >= 0) {
     if (active == F24Key) keyboard.setPressed(false); else Mouse.release(active);
-    active = 0; nextStart = micros() + 1000; // At least one HID poll between up and another down.
+    active = 0;
+    startReportGap(); // At least one HID poll between up and another down.
   }
-  if (!active && count && (int32_t)(now - nextStart) >= 0) {
+  // Retire the gap even with an empty queue so a long idle cannot revive it.
+  if (waitingForReportGap && (uint32_t)(micros() - releasedAt) >= 1000) waitingForReportGap = false;
+  if (!active && count && !waitingForReportGap) {
     Click click = queue[head];
     if (!(manual & click.button)) {
       head = (head + 1) % 16; --count;

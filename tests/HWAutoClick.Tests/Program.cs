@@ -36,6 +36,25 @@ Check(repeated >= 2 && sink.Commands.Count == repeated && sink.Commands.All(c =>
 engine.Configure(Config(new KeyBinding() { Action = MouseAction.RepeatLeft, Cps = 100 })); sink.Clear(); engine.Key(0x23, true); engine.Stop();
 int stopped = sink.Commands.Count; await Task.Delay(40);
 Check(sink.Commands.Count == stopped, "Emergency stop cancels repeat worker"); engine.Key(0x23, false);
+engine.Configure(Config(new KeyBinding() { Action = MouseAction.HoldLeft },
+    new() { Trigger = 0x24, Action = MouseAction.RepeatRight, Cps = 100 }));
+sink.Clear();
+engine.Key(0x23, true);
+engine.Key(0x24, true);
+engine.CancelBoardOutput();
+var commandsAtInterruption = sink.Commands;
+await Task.Delay(40);
+engine.Key(0x23, true); engine.Key(0x24, true);
+engine.Key(0x23, false); engine.Key(0x24, false);
+Check(commandsAtInterruption.Count >= 2 && sink.Commands.SequenceEqual(commandsAtInterruption) &&
+    commandsAtInterruption.Where(c => c.Op == 'R').All(c => c.Cancellation.IsCancellationRequested),
+    "Board interruption invalidates repeats and holds without replaying held triggers");
+engine.Key(0x23, true); engine.Key(0x23, false);
+Check(sink.Commands.Skip(commandsAtInterruption.Count).Select(c => (char)c.Op).SequenceEqual("DU"),
+    "Fresh input works after board recovery without applying mappings again");
+engine.Stop(); engine.CancelBoardOutput(); sink.Clear();
+engine.Key(0x23, true); engine.Key(0x23, false);
+Check(sink.Commands.Count == 0, "Board recovery preserves a disabled mapping engine");
 sink.Accept = false; engine.Configure(Config(new KeyBinding())); sink.Clear(); engine.Key(0x23, true); engine.Key(0x23, true);
 Check(sink.Commands.Count == 0, "Disconnected output is not buffered by engine"); engine.Key(0x23, false); sink.Accept = true;
 engine.Configure(Config(new KeyBinding() { Action = MouseAction.ReleaseAll })); sink.Clear(); stops = sink.Stops; engine.Key(0x23, true);
@@ -103,6 +122,11 @@ pull.ToggleKey(0x77, false); Chord(); Pulse(); pull.Stop(); moved = motionSink.M
 Check(!pull.Active && !pull.Armed && motionSink.Moves.Count == moved, "Emergency stop disarms pull-down despite mouse activity");
 pull.Configure(pullConfig); Chord(); Pulse(); motionSink.Accept = false; Pulse(); moved = motionSink.Moves.Count; motionSink.Accept = true; Pulse();
 Check(!pull.Active && motionSink.Moves.Count == moved, "Disconnect does not replay movement on recovery");
+Chord(); Pulse(); pull.CancelBoardOutput(); moved = motionSink.Moves.Count; Pulse();
+Check(pull.Armed && !pull.Active && motionSink.Moves.Count == moved,
+    "Board interruption stops movement while preserving the applied pull-down setting");
+Chord(); Pulse();
+Check(pull.Active && motionSink.Moves.Count > moved, "A fresh chord works after board recovery");
 Chord(); Pulse(); clock += Stopwatch.Frequency; pull.Tick(clock);
 Check(!pull.Active, "Input-pump/worker stall stops movement");
 pull.Configure(new() { Enabled = false, PullDown = new() { Enabled = true } }); Chord(); Pulse();

@@ -51,7 +51,7 @@ if a.programmer:
     for name in ('avrdude.exe', 'avrdude.conf', 'COPYING.avrdude', 'avrdude-8.3-source.tar.gz'):
         if not (a.programmer/name).is_file(): p.error(f'Missing programmer dependency: {name}')
     shutil.copytree(a.programmer, out/'programmer')
-    manifest = {'firmwareVersion': '1.2.0', 'firmwareSha256': hashlib.file_digest((out/'HWAutoClick.hex').open('rb'), 'sha256').hexdigest(),
+    manifest = {'firmwareVersion': '1.2.1', 'firmwareSha256': hashlib.file_digest((out/'HWAutoClick.hex').open('rb'), 'sha256').hexdigest(),
         'toolHashes': {name: hashlib.file_digest((out/'programmer'/name).open('rb'), 'sha256').hexdigest() for name in ('avrdude.exe', 'avrdude.conf')}}
     (out/'programmer/manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
 # PublishSingleFile may embed runtime notices. Also ship the installed runtime pack's standalone notices.

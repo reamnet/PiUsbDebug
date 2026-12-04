@@ -11,6 +11,8 @@ The EXE is self-contained and unsigned. No Windows security protections need to 
 
 ## Install and pair
 
+Use [the all-in-one setup](setup.md) for a per-user installation with a Start menu shortcut and an optional desktop shortcut. **Board & F24** contains connection and firmware controls. **Settings** contains startup, reconnect, and diagnostics controls. **Apply & save** is available from any tab.
+
 1. Download `HWAutoClick-win-x64.zip` and extract the whole ZIP to a permanent folder. Run `HWAutoClick.exe` from that folder. Do not run inside the ZIP viewer.
 2. Click **Firmware setup** or read the [upload guide](firmware-setup.md). Select your exact Pro Micro and COM port in Arduino IDE, then upload the supplied sketch. Firmware **1.1.0** is required for cursor movement.
 3. Close Serial Monitor and any other program using the COM port. Return to HWAutoClick and click **Refresh**.
@@ -54,11 +56,11 @@ The **F24 key · G HUB macro helper** is built into the EXE. No AutoHotkey scrip
 1. Choose **Software (no board needed)** in the helper. This works with your existing firmware, including 1.1.0.
 2. In G HUB, create a **No Repeat** macro and get ready to record keystrokes.
 3. Click **Send F24 in 5 seconds**, switch to G HUB, and start recording. The app emits one F24 down/up pair when the countdown ends. Stop recording, retain the F24 press/release, save, and assign the macro to your mouse button.
-4. If G HUB does not record software input, deliberately upload the included **1.2.0** firmware using the firmware guide. Reconnect and confirm 1.2.0 in the app, then select **Board (firmware 1.2.0+)** and repeat. This emits F24 from the Pro Micro's USB keyboard report, alongside its existing mouse and serial functions. G HUB/Windows compatibility still needs to be checked on your PC.
+4. If G HUB does not record software input, deliberately upload the included **1.2.1** firmware using the firmware guide. Reconnect and confirm 1.2.1 in the app, then select **Board (firmware 1.2.0+)** and repeat. This emits F24 from the Pro Micro's USB keyboard report, alongside its existing mouse and serial functions. G HUB/Windows compatibility still needs to be checked on your PC.
 
 **Send F24 now** sends immediately; **Cancel** or emergency stop cancels a pending countdown. Apply, disable, profile changes, and disconnect also cancel it. Helper buttons work with mappings disabled, allowing macro recording without enabling normal mappings. Software mode needs no connected board; board mode never silently falls back to software. Merely closing to the tray keeps the helper running; use Cancel or Exit to stop it.
 
-For a key-triggered F24 output, select **F24 (software)** or **F24 (board)** in the **Mouse / key action** dropdown, choose a different trigger (for example End), enable the row and **Enable mappings**, then **Apply & save**. Each fresh trigger press sends one F24 tap; holding the trigger does not repeat it. Software mode sends an immediate Windows down/up pair, while board mode uses the configured click duration. The min/max delay fields apply only to repeat mouse actions. The app ignores its own software F24 events for mapping/toggle execution to avoid feedback. An F24-output binding cannot itself use F24 as its trigger; board F24 output also requires a pull-down toggle other than F24.
+For a key-triggered F24 output, select **F24 (software)** or **F24 (board)** in the **Action** dropdown, choose a different trigger (for example End), enable the row and **Enable mappings**, then **Apply & save**. Each fresh trigger press sends one F24 tap; holding the trigger does not repeat it. Software mode sends an immediate Windows down/up pair, while board mode uses the configured click duration. The min/max delay fields apply only to repeat mouse actions. The app ignores its own software F24 events for mapping/toggle execution to avoid feedback. An F24-output binding cannot itself use F24 as its trigger; board F24 output also requires a pull-down toggle other than F24.
 
 After recording the G HUB macro, use **F24 → LeftClick** in HWAutoClick if you want that mouse button to trigger a board mouse click. Remove/disable any temporary End → F24 output binding you no longer need. Watch **Last key** for F24 when pressing the assigned mouse button. G HUB must be using the mouse profile to which you assigned the macro.
 

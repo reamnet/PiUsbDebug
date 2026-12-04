@@ -8,6 +8,8 @@ namespace HWAutoClick.Windows;
 
 internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
 {
+    private const int HeartbeatIntervalMs = 250;
+    private const int BoardLeaseMs = 1000;
     private readonly ConcurrentQueue<(Command Command, int Generation)> queue = new();
     private readonly AutoResetEvent wake = new(false);
     private readonly CancellationTokenSource cancellation = new();
@@ -40,21 +42,36 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
     public DeviceIdentity? Identity => Volatile.Read(ref identity);
     public string Status => Volatile.Read(ref status);
     public string? ActivePort => Volatile.Read(ref activePort);
-    public SerialConnection(Diagnostics diagnostics) { log = diagnostics; worker = Task.Run(Run); }
+    public SerialConnection(Diagnostics diagnostics)
+    {
+        log = diagnostics;
+        worker = Task.Factory.StartNew(Run, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
     public void Settings(bool automatic, uint? id)
     {
         lock (settingsGate) { autoConnect = automatic; rememberedId = id; }
         wake.Set();
     }
     public void Refresh() { Interlocked.Exchange(ref scanRequested, 1); manualDisconnect = false; wake.Set(); }
-    public void Connect(string port) { Volatile.Write(ref connectPort, port); manualDisconnect = false; wake.Set(); }
-    public void Disconnect() { manualDisconnect = true; Interlocked.Exchange(ref disconnectRequested, 1); wake.Set(); }
+    public void Connect(string port)
+    {
+        manualDisconnect = false;
+        Volatile.Write(ref connectPort, port);
+        EmergencyStop();
+    }
+
+    public void Disconnect()
+    {
+        manualDisconnect = true;
+        Interlocked.Exchange(ref disconnectRequested, 1);
+        EmergencyStop();
+    }
     public bool TrySend(Command command)
     {
+        int epoch = Volatile.Read(ref generation);
         if (!connected) { log.Drop(); return false; }
         if (command.Op == 'F' && Identity?.SupportsF24 != true)
         { log.Drop(); log.Write("F24 board output needs firmware 1.2.0 or newer. Use software F24 or update firmware."); return false; }
-        int epoch = Volatile.Read(ref generation);
         if (Interlocked.Increment(ref queued) > 128) { Interlocked.Decrement(ref queued); log.Drop(); EmergencyStop(); return false; }
         queue.Enqueue((command, epoch)); wake.Set(); return true;
     }
@@ -119,22 +136,52 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
             if (found.Id != id) throw new IOException("Board pairing response did not match.");
         }
         if (!explicitlySelected && wanted.HasValue && found.Id != wanted.Value) throw new IOException("Unexpected board identity.");
-        Interlocked.Increment(ref generation);
-        Write(Command.ReleaseAll); // Clears all previous output and arms this verified connection.
-        var armed = Handshake(serial, true);
-        if (armed is null || armed.Id != found.Id) throw new IOException("Board did not arm with the expected identity.");
-        found = armed;
-        Volatile.Write(ref identity, found); Volatile.Write(ref activePort, port);
-        input = ""; lastReply = lastHeartbeat = lastQuery = Stopwatch.GetTimestamp();
-        connected = true; SetStatus($"Connected: {port} · firmware {found.Firmware} · board {found.IdText}");
+        Arm(found.Id, port);
         lock (settingsGate) rememberedId = found.Id;
         Paired?.Invoke(found.Id, port);
     }
+
+    private void Arm(uint expectedId, string port)
+    {
+        serial!.DiscardInBuffer();
+        Write(Command.ReleaseAll); // Clear prior output before accepting fresh input.
+        var armed = Handshake(serial, requireArmed: true);
+        if (armed is null || armed.Id != expectedId) throw new IOException("Board did not arm with the expected identity.");
+        Volatile.Write(ref identity, armed);
+        Volatile.Write(ref activePort, port);
+        input = "";
+        lastReply = lastHeartbeat = lastQuery = Stopwatch.GetTimestamp();
+        connected = true;
+        SetStatus($"Connected: {port} · firmware {armed.Firmware} · board {armed.IdText}");
+    }
+
+    private void Recover()
+    {
+        string port = ActivePort!;
+        uint expectedId = Identity!.Id;
+        PauseBoardOutput();
+        SetStatus($"Restoring board connection on {port}…");
+        serial!.DiscardInBuffer();
+        var found = Handshake(serial);
+        if (found is null || found.Id != expectedId)
+            throw new IOException("The current port did not respond with the expected board identity.");
+        Arm(expectedId, port);
+    }
+
+    private void PauseBoardOutput()
+    {
+        bool wasConnected = connected;
+        connected = false;
+        Interlocked.Increment(ref generation);
+        StopMotion();
+        while (queue.TryDequeue(out _)) Interlocked.Decrement(ref queued);
+        if (wasConnected) ConnectionLost?.Invoke();
+    }
+
     private void Close()
     {
-        StopMotion();
         bool wasConnected = connected;
-        connected = false; Interlocked.Increment(ref generation);
+        PauseBoardOutput();
         if (serial is not null)
         {
             try { if (wasConnected && serial.IsOpen) Write(Command.ReleaseAll); } catch (Exception e) { log.Write($"Release on disconnect failed: {e.Message}; firmware lease will release buttons."); }
@@ -142,7 +189,6 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
             serial = null;
         }
         Volatile.Write(ref activePort, null);
-        if (wasConnected) ConnectionLost?.Invoke();
     }
     private void Scan()
     {
@@ -169,9 +215,10 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
         else if (wanted.HasValue) SetStatus($"Waiting for paired board {wanted.Value:X8}. No other board will be selected automatically.");
         else if (devices.Length == 0) SetStatus("No serial devices. Plug in the Pro Micro; see Firmware setup.");
     }
-    private void ReadHealth()
+    private bool ReadHealth()
     {
-        if (serial!.BytesToRead == 0) return;
+        if (serial!.BytesToRead == 0) return true;
+        bool armed = true;
         input += serial.ReadExisting();
         if (input.Length > 2048) throw new IOException("Oversized device response.");
         int end;
@@ -179,9 +226,16 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
         {
             string line = input[..end]; input = input[(end + 1)..];
             if (!Protocol.TryIdentity(line, out var found) || found is null) continue;
-            if (!found.Armed || identity is null || found.Id != identity.Id) throw new IOException("Board reset or identity changed; reconnecting safely.");
-            Volatile.Write(ref identity, found); lastReply = Stopwatch.GetTimestamp();
+            if (found.Id != Identity?.Id)
+            {
+                PauseBoardOutput(); // The new identity must not receive a release/arm command on close.
+                throw new IOException("Board identity changed; reconnecting safely.");
+            }
+            armed &= found.Armed;
+            Volatile.Write(ref identity, found);
+            lastReply = Stopwatch.GetTimestamp();
         }
+        return armed;
     }
     private void Run()
     {
@@ -199,7 +253,25 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
                     { Scan(); nextScan = DateTime.UtcNow.AddSeconds(3); }
                     if (connected)
                     {
+                        bool armed = ReadHealth();
+                        long now = Stopwatch.GetTimestamp();
+                        if (!armed || Stopwatch.GetElapsedTime(lastHeartbeat, now).TotalMilliseconds >= BoardLeaseMs ||
+                            Stopwatch.GetElapsedTime(lastReply, now).TotalSeconds > 3)
+                        {
+                            Recover();
+                            continue;
+                        }
                         if (Interlocked.Exchange(ref stopRequested, 0) != 0) Write(Command.ReleaseAll);
+                        if (Stopwatch.GetElapsedTime(lastHeartbeat, now).TotalMilliseconds >= HeartbeatIntervalMs)
+                        {
+                            Write(Command.Heartbeat);
+                            lastHeartbeat = now;
+                        }
+                        if (Stopwatch.GetElapsedTime(lastQuery, now).TotalMilliseconds >= 1000)
+                        {
+                            Write(Command.Identify);
+                            lastQuery = now;
+                        }
                         for (int batch = 0; batch < 32 && queue.TryDequeue(out var item); batch++)
                         {
                             Interlocked.Decrement(ref queued);
@@ -208,12 +280,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
                         }
                         if (motionMailbox.TryTake(out var motion) && Volatile.Read(ref stopRequested) == 0 && MotionReady)
                             Write(motion);
-                        long now = Stopwatch.GetTimestamp();
-                        if (Stopwatch.GetElapsedTime(lastHeartbeat, now).TotalMilliseconds >= 250) { Write(Command.Heartbeat); lastHeartbeat = now; }
-                        if (Stopwatch.GetElapsedTime(lastQuery, now).TotalMilliseconds >= 1000) { Write(Command.Identify); lastQuery = now; }
-                        ReadHealth();
                         if (!queue.IsEmpty) wake.Set();
-                        if (Stopwatch.GetElapsedTime(lastReply).TotalSeconds > 3) throw new IOException("Board health response timed out.");
                     }
                     else while (queue.TryDequeue(out _)) Interlocked.Decrement(ref queued);
                 }

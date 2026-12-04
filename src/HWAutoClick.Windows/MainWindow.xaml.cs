@@ -59,7 +59,12 @@ public partial class MainWindow : Window
         engine = new(connection, keyboard, new RepeatDelay(log));
         pullDown = new(connection);
         bool enabledAtStartup = settings.Enabled; settings.Enabled = false; pullDown.Configure(settings); settings.Enabled = enabledAtStartup;
-        connection.ConnectionLost += StopOutputs;
+        connection.ConnectionLost += () =>
+        {
+            Interlocked.Increment(ref f24Generation);
+            engine.CancelBoardOutput();
+            pullDown.CancelBoardOutput();
+        };
         hook = new(engine, pullDown, connection.IsBoardMouse, log);
         hook.Emergency += () => { Interlocked.Increment(ref f24Generation); Dispatcher.BeginInvoke(EmergencyStop); };
         hook.PullDownToggled += armed => Dispatcher.BeginInvoke(() =>
@@ -73,8 +78,9 @@ public partial class MainWindow : Window
         connection.Paired += (id, port) => Dispatcher.BeginInvoke(() =>
         {
             if (exiting) return;
+            if (settings.DeviceId == id && settings.LastPort == port) return;
             settings.DeviceId = id; settings.LastPort = port;
-            try { ConfigStore.Save(ConfigPath, settings); ApplyOutputs(); }
+            try { ConfigStore.Save(ConfigPath, settings); }
             catch (Exception e) { Notice.Text = e.Message; }
         });
         KeyColumn.ItemsSource = Keys;
@@ -85,7 +91,7 @@ public partial class MainWindow : Window
         })).ToArray();
         PullHotkey.ItemsSource = Keys.Where(k => k.Code is >= 8 and <= 254).ToArray();
         LoadControls();
-        Notice.Text = problem ?? "Flash the board using Firmware setup. Enable mappings when you are ready.";
+        Notice.Text = problem ?? "For a new board, open Firmware setup under Board & F24.";
         tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Application, Text = "HWAutoClick", Visible = true };
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Enable", null, (_, _) => Dispatcher.Invoke(() => SetEnabled(true)));
@@ -137,28 +143,29 @@ public partial class MainWindow : Window
             int index = i;
             var preset = settings.PullDownPresets[i];
             bool selected = settings.SelectedPullDownPreset == i;
-            var panel = new StackPanel { Margin = new Thickness(5) };
-            var name = new TextBox { MaxLength = 40, ToolTip = $"Preset {i + 1} name" };
+            var panel = new StackPanel { Margin = new Thickness(6) };
+            var name = new TextBox { MaxLength = 40, Margin = new Thickness(0, 0, 0, 4), ToolTip = $"Preset {i + 1} name" };
             name.SetBinding(TextBox.TextProperty, new System.Windows.Data.Binding(nameof(PullDownPreset.Name))
             { Source = preset, UpdateSourceTrigger = System.Windows.Data.UpdateSourceTrigger.PropertyChanged });
             panel.Children.Add(name);
             var select = new Button
             {
                 Content = $"{(selected ? "✓ Selected" : "Select")}\n{preset.CountsPerSecond} counts/s\n{preset.SpeedVariationPercent}% · {preset.AngleVariationDegrees}°",
-                Padding = new Thickness(4, 8, 4, 8),
+                Padding = new Thickness(3, 8, 3, 8), Margin = new Thickness(0, 0, 0, 4), FontSize = 13,
                 ToolTip = "Apply this preset's speed and variations. A fresh mouse-button chord is required."
             };
+            if (selected) select.SetResourceReference(StyleProperty, "PrimaryButton");
             select.Click += (_, _) => SelectPullPreset(index);
             panel.Children.Add(select);
-            var store = new Button { Content = "Store manual", Padding = new Thickness(2, 6, 2, 6), FontSize = 12 };
+            var store = new Button { Content = "Store manual", Padding = new Thickness(2, 6, 2, 6), Margin = new Thickness(0), FontSize = 12 };
             store.Click += (_, _) => StorePullPreset(index);
             panel.Children.Add(store);
             PullPresetGrid.Children.Add(new Border
             {
                 Child = panel, CornerRadius = new CornerRadius(6), Margin = new Thickness(3),
                 BorderThickness = new Thickness(selected ? 2 : 1),
-                BorderBrush = new System.Windows.Media.SolidColorBrush(selected ? System.Windows.Media.Color.FromRgb(143, 196, 255) : System.Windows.Media.Color.FromRgb(69, 80, 99)),
-                Background = new System.Windows.Media.SolidColorBrush(selected ? System.Windows.Media.Color.FromRgb(46, 67, 94) : System.Windows.Media.Color.FromRgb(27, 34, 46))
+                BorderBrush = (System.Windows.Media.Brush)FindResource(selected ? "Accent" : "PanelBorder"),
+                Background = (System.Windows.Media.Brush)FindResource("Canvas")
             });
         }
     }
@@ -264,7 +271,12 @@ public partial class MainWindow : Window
     private void EmergencyClick(object sender, RoutedEventArgs e) => EmergencyStop();
     private void UpdateStatus()
     {
-        ConnectionText.Text = connection.Status;
+        string boardStatus = connection.Status;
+        if (ConnectionText.Text != boardStatus)
+        {
+            ConnectionText.Text = boardStatus;
+            ConnectionText.SetResourceReference(ForegroundProperty, connection.Connected ? "Success" : "Muted");
+        }
         F24BoardStatus.Text = connection.Connected && connection.Identity?.SupportsF24 == true
             ? "Board F24 ready (firmware 1.2.0+)."
             : "Board F24 needs a connection with firmware 1.2.0+. Software F24 needs no board or firmware update.";
@@ -288,9 +300,9 @@ public partial class MainWindow : Window
     private void ConnectClick(object sender, RoutedEventArgs e)
     {
         if (Ports.SelectedItem is not SerialDevice device) { Notice.Text = "Select the board's COM port first."; return; }
-        StopOutputs(); connection.Connect(device.Port);
+        connection.Connect(device.Port);
     }
-    private void DisconnectClick(object sender, RoutedEventArgs e) { StopOutputs(); connection.Disconnect(); }
+    private void DisconnectClick(object sender, RoutedEventArgs e) => connection.Disconnect();
     private void RefreshClick(object sender, RoutedEventArgs e) => connection.Refresh();
     private void Test(char op)
     {

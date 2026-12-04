@@ -17,6 +17,7 @@ internal sealed class BoardProgrammerWindow : Window
     public BoardProgrammerWindow(string packageRoot)
     {
         root = packageRoot;
+        SetResourceReference(StyleProperty, typeof(Window));
         Title = "HWAutoClick · Board programmer"; Width = 800; Height = 620; MinWidth = 620; MinHeight = 500;
         var panel = new StackPanel { Margin = new Thickness(24) };
         panel.Children.Add(new TextBlock { Text = "Program a Pro Micro", FontSize = 24, FontWeight = FontWeights.SemiBold });
@@ -27,7 +28,7 @@ internal sealed class BoardProgrammerWindow : Window
         controls.Children.Add(manual);
         controls.Children.Add(new TextBlock { Text = "Automatic mode resets the selected board at 1200 baud and follows a matching bootloader port. For an unknown clone or a board already in its bootloader, check manual mode, double-tap reset if needed, Refresh, select the temporary COM port, and Flash promptly." });
         controls.Children.Add(confirm);
-        var flash = new Button { Content = "2. Flash firmware 1.2.0", HorizontalAlignment = HorizontalAlignment.Left };
+        var flash = new Button { Content = "Flash bundled firmware", HorizontalAlignment = HorizontalAlignment.Left };
         controls.Children.Add(flash); panel.Children.Add(controls);
         panel.Children.Add(new TextBlock { Text = "Flashing replaces the current sketch. The upload verifies the chip signature and written flash; it does not program EEPROM, fuses, or the bootloader. Keep USB connected until it finishes.", Margin = new Thickness(0, 8, 0, 8) });
         panel.Children.Add(output);

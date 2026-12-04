@@ -9,6 +9,15 @@ dotnet run --project tests/HWAutoClick.Tests -c Release
 
 On a C++17 development machine: `bash scripts/test-firmware.sh` (or compile `tests/firmware/test.cpp` with `-Itests/firmware/fakes`). These tests include the actual sketch with simulated Arduino APIs. They validate logic, not USB electrical behavior, Windows hooks, CDC buffering, EEPROM durability, or the Arduino core's HID stack. Build the actual AVR firmware separately using the firmware guide.
 
+## Idle and reconnect acceptance (Windows + physical board)
+
+1. Enable a one-click binding with the board connected. Verify one click on a harmless target, leave the machine awake and idle for at least five minutes, then press the trigger again. Repeat after at least 40 minutes with firmware 1.2.1.
+2. With **Automatically reconnect** enabled, disconnect and reconnect the same paired board. Verify a fresh trigger works without toggling **Enable mappings**. Repeat with Windows sleep/resume and tray minimization.
+3. Interrupt the connection with a hold or repeat active. After recovery, release the trigger and press it again. No old hold, repeat, or movement should resume on its own. Repeat with mappings disabled or after an emergency stop to confirm recovery preserves that state.
+4. Install with **Create a desktop shortcut** checked and launch it. On a clean installation with the option unchecked, confirm setup creates only the Start menu shortcut. Confirm the uninstall script removes the desktop shortcut for that installation.
+
+Record the firmware version, idle duration, connection status, and whether board counters and Windows input both change. These native checks require a Windows machine and a physical board.
+
 ## Setup/programmer acceptance (Windows + physical board)
 
 1. On Windows x64 without Arduino IDE or .NET installed, run setup offline. Install, launch via Start menu, and verify current-user installation, retained settings, and opt-in startup. Upgrade with a local note file and confirm the previous directory is preserved. A running controller must block upgrade.

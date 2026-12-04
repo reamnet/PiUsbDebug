@@ -9,7 +9,7 @@
 #define MOUSE_LEFT 1
 #define MOUSE_RIGHT 2
 #define MOUSE_MIDDLE 4
-extern uint32_t fakeUs;
+extern uint64_t fakeUs;
 inline uint32_t micros() { return fakeUs; }
 inline uint32_t millis() { return fakeUs / 1000; }
 struct FakeMouse {

@@ -1,5 +1,12 @@
 # Changelog
 
+## Idle recovery and Windows setup
+
+- The controller rechecks and re-arms the verified board after a missed lease or a board reset. Applied mappings stay in effect while pending holds, repeats, and movement are canceled.
+- Firmware 1.2.1 expires the HID report gap even while the board is idle, so the first click after a long idle can start on time.
+- The Windows controller groups controls into Mappings, Pull-down, Board & F24, and Settings, with the connection status, emergency stop, and Apply & save always visible.
+- The installer offers an optional per-user desktop shortcut alongside its Start menu shortcut.
+
 ## Programmable pull-down presets
 
 - Added 12 named pull-down preset boxes in two rows of six below the manual settings. Each stores speed, speed variation, and angle variation.

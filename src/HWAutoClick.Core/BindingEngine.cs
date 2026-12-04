@@ -92,13 +92,27 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
     private static byte? HoldMask(MouseAction action) => action switch
     { MouseAction.HoldLeft => 1, MouseAction.HoldRight => 2, MouseAction.HoldMiddle => 4, _ => null };
     public void Stop() { lock (gate) StopLocked(); }
+
+    // A transport interruption invalidates board output while preserving the applied mappings.
+    public void CancelBoardOutput()
+    {
+        lock (gate) ClearBoardOutput();
+    }
+
     private void StopLocked()
     {
         enabled = false;
-        foreach (var c in repeats.Values) c.Cancel();
-        repeats.Clear(); holdOwners.Clear(); heldKeys.Clear();
+        ClearBoardOutput();
         sink.EmergencyStop();
-        // Keep key state until key-up so enabling while held cannot emit a new click.
+    }
+
+    private void ClearBoardOutput()
+    {
+        foreach (var c in repeats.Values) c.Cancel();
+        repeats.Clear();
+        holdOwners.Clear();
+        heldKeys.Clear();
+        // Keep key state until key-up so a held trigger cannot restart after recovery.
     }
     public void Dispose() => Stop();
 }

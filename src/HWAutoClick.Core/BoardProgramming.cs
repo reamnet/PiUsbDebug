@@ -69,11 +69,11 @@ public static class BoardProgramming
         if (!eof || addresses.Count == 0) throw new InvalidDataException("Firmware HEX is empty or incomplete.");
         return addresses.Count;
     }
-    public static void VerifyPackage(string root)
+    public static string VerifyPackage(string root)
     {
         var manifest = JsonSerializer.Deserialize<ProgrammingManifest>(File.ReadAllText(Path.Combine(root, "programmer", "manifest.json")), new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidDataException("Missing programmer manifest.");
-        if (manifest.FirmwareVersion != "1.2.0" || manifest.ToolHashes is null) throw new InvalidDataException("Unsupported firmware package.");
+        if (manifest.FirmwareVersion is not ("1.2.0" or "1.2.1") || manifest.ToolHashes is null) throw new InvalidDataException("Unsupported firmware package.");
         void Verify(string path, string? hash)
         {
             using var file = File.OpenRead(path);
@@ -87,6 +87,7 @@ public static class BoardProgramming
             Verify(Path.Combine(root, "programmer", name), hash);
         }
         ValidateHex(File.ReadAllText(Path.Combine(root, "HWAutoClick.hex")));
+        return manifest.FirmwareVersion;
     }
     private sealed record ProgrammingManifest(string FirmwareVersion, string FirmwareSha256, Dictionary<string, string> ToolHashes);
 }

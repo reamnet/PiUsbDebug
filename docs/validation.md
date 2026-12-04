@@ -1,5 +1,9 @@
 # Validation report
 
+## Idle recovery and Windows setup
+
+The Windows solution cross-builds with zero warnings and errors. The 205 managed checks cover interruption cancellation, retained mapping enable state, and fresh input after recovery. The 58 firmware simulations include more than 36 minutes of heartbeat-only idle and a report gap across the microsecond counter rollover. The Pro Micro firmware and Windows x64 packages are built. Windows UI, shortcut behavior, serial recovery, sleep/resume, and physical board checks require Windows and hardware. See [the idle and reconnect acceptance checks](testing.md#idle-and-reconnect-acceptance-windows--physical-board).
+
 ## Programmable pull-down presets update
 
 Release cross-build passes with zero warnings/errors; **200 host checks** and **55 firmware simulations** pass. Preset tests cover legacy settings, independent preset values, preserving arm/toggle/master settings, save/load persistence, and invalid preset data. The all-in-one installer and portable package include the new controls. Firmware 1.2.0, matching dependency sources, and the programmer are reused from the checksum-verified existing release; firmware was not recompiled or flashed for this app-only update. Windows preset layout/interaction, native installer execution, and physical USB acceptance remain **UNRUN** in this Linux environment.

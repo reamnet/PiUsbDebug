@@ -8,7 +8,7 @@ internal static class BoardFlasher
 {
     public static async Task Flash(string root, SerialDevice selected, bool bootloaderMode, Action<string> log)
     {
-        BoardProgramming.VerifyPackage(root);
+        string firmwareVersion = BoardProgramming.VerifyPackage(root);
         var before = SerialDevices.Enumerate().Select(p => new ProgrammingPort(p.Port, p.UsbIdentity)).ToArray();
         if (!before.Any(p => p.Port.Equals(selected.Port, StringComparison.OrdinalIgnoreCase)))
             throw new IOException("Selected port is no longer connected. Refresh and select the board again.");
@@ -34,7 +34,7 @@ internal static class BoardFlasher
             }
             port = found ?? throw new IOException("No matching bootloader port appeared. Double-reset the board, select manual bootloader mode, refresh, and choose its bootloader port.");
         }
-        log($"Programming {port}: ATmega32U4, firmware 1.2.0. Signature and read-back verification enabled.");
+        log($"Programming {port}: ATmega32U4, firmware {firmwareVersion}. Signature and read-back verification enabled.");
         var start = new ProcessStartInfo(Path.Combine(root, "programmer", "avrdude.exe"))
         {
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,

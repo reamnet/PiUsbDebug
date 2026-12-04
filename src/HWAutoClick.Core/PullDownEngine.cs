@@ -101,6 +101,11 @@ public sealed class PullDownEngine(IMotionSink sink, Random? random = null) : ID
     }
     private bool Healthy(long now) => lastPump != 0 && Stopwatch.GetElapsedTime(lastPump, now).TotalMilliseconds is >= 0 and <= 500;
     private void Halt() { activeDevice = null; pattern.Reset(); sink.StopMotion(); }
+    public void CancelBoardOutput()
+    {
+        lock (gate) { Halt(); buttons.Clear(); }
+    }
+
     public void Stop()
     {
         lock (gate) { masterEnabled = false; armed = false; Halt(); buttons.Clear(); }

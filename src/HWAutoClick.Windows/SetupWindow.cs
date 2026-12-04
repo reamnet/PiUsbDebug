@@ -16,37 +16,58 @@ internal sealed class SetupWindow : Window
     private bool busy;
     public SetupWindow()
     {
-        Title = "HWAutoClick · All-in-one setup"; Width = 750; Height = 490; MinWidth = 620; MinHeight = 440;
-        var panel = new StackPanel { Margin = new Thickness(28) };
-        panel.Children.Add(new TextBlock { Text = "HWAutoClick setup + board programmer", FontSize = 25, FontWeight = FontWeights.SemiBold });
-        panel.Children.Add(new TextBlock { Margin = new Thickness(0, 12, 0, 12), Text = "Install the Windows app, program a fresh Pro Micro, or do both. Everything is bundled for offline use. No administrator access, Arduino IDE, or separate .NET runtime is required." });
-        controls.Children.Add(new TextBlock { Text = "1. Install or update HWAutoClick for this Windows user." });
-        var install = new Button { Content = "Install / update HWAutoClick", HorizontalAlignment = HorizontalAlignment.Left };
-        controls.Children.Add(install);
-        controls.Children.Add(new TextBlock { Text = $"Destination: {InstallPath}\nCreates a Start menu shortcut. Existing settings are retained; startup and mappings remain under your control." });
-        controls.Children.Add(new TextBlock { Text = "2. Program a 5V/16MHz ATmega32U4 Pro Micro with its factory bootloader.", Margin = new Thickness(0, 14, 0, 0) });
+        Title = "HWAutoClick Setup";
+        Width = 700; Height = 635; MinWidth = 540; MinHeight = 480;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        SetResourceReference(StyleProperty, typeof(Window));
+        var panel = new StackPanel { Margin = new Thickness(24) };
+        panel.Children.Add(new TextBlock { Text = "HWAutoClick Setup", FontSize = 28, FontWeight = FontWeights.SemiBold });
+        var intro = new TextBlock { Text = "Install the Windows controller or program a Pro Micro. Setup works offline.", Margin = new Thickness(0, 6, 0, 18) };
+        intro.SetResourceReference(ForegroundProperty, "Muted");
+        panel.Children.Add(intro);
+
+        var installSection = new StackPanel();
+        var installTitle = new TextBlock { Text = "Install for this user", Style = (Style)FindResource("SectionTitle") };
+        installSection.Children.Add(installTitle);
+        installSection.Children.Add(new TextBlock { Text = InstallPath, Style = (Style)FindResource("SupportingText") });
+        installSection.Children.Add(new TextBlock { Text = "Setup adds a Start menu shortcut and keeps your saved settings.", Style = (Style)FindResource("SupportingText") });
+        var desktopShortcut = new CheckBox { Content = "Create a desktop shortcut" };
+        installSection.Children.Add(desktopShortcut);
+        var installActions = new WrapPanel();
+        var install = new Button { Content = "Install / update HWAutoClick", Style = (Style)FindResource("PrimaryButton") };
+        var launch = new Button { Content = "Launch installed app", IsEnabled = File.Exists(Path.Combine(InstallPath, "HWAutoClick.exe")) };
+        installActions.Children.Add(install);
+        installActions.Children.Add(launch);
+        installSection.Children.Add(installActions);
+        controls.Children.Add(new Border { Child = installSection, Style = (Style)FindResource("Card") });
+
+        var programmerSection = new StackPanel();
+        programmerSection.Children.Add(new TextBlock { Text = "Board programmer", Style = (Style)FindResource("SectionTitle") });
+        programmerSection.Children.Add(new TextBlock { Text = "For a 5V/16MHz ATmega32U4 Pro Micro with its factory bootloader.", Style = (Style)FindResource("SupportingText") });
         var program = new Button { Content = "Open board programmer…", HorizontalAlignment = HorizontalAlignment.Left };
-        controls.Children.Add(program);
-        var launch = new Button { Content = "Launch installed HWAutoClick", HorizontalAlignment = HorizontalAlignment.Left };
-        controls.Children.Add(launch); panel.Children.Add(controls); panel.Children.Add(status);
+        programmerSection.Children.Add(program);
+        controls.Children.Add(new Border { Child = programmerSection, Style = (Style)FindResource("Card") });
+        panel.Children.Add(controls);
+        status.SetResourceReference(ForegroundProperty, "Accent");
+        System.Windows.Automation.AutomationProperties.SetLiveSetting(status, System.Windows.Automation.AutomationLiveSetting.Polite);
+        panel.Children.Add(status);
         Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+
         install.Click += async (_, _) => await Work(async () =>
         {
             if (ApplicationRunning()) throw new IOException("Exit HWAutoClick from its tray menu before installing/upgrading.");
+            bool createDesktopShortcut = desktopShortcut.IsChecked == true;
             string source = await GetPayload();
             string? backup = await Task.Run(() => SetupFiles.Install(source, InstallPath));
-            string shortcutStatus = "Start menu shortcut created.";
-            try
+            launch.IsEnabled = true;
+            var shortcutResults = new List<string>
             {
-                var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new IOException("Windows shortcut service unavailable.");
-                dynamic shell = Activator.CreateInstance(type)!;
-                string menu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-                Directory.CreateDirectory(menu);
-                dynamic link = shell.CreateShortcut(Path.Combine(menu, "HWAutoClick.lnk"));
-                link.TargetPath = Path.Combine(InstallPath, "HWAutoClick.exe"); link.WorkingDirectory = InstallPath; link.Save();
-            }
-            catch (Exception e) { shortcutStatus = "Installed, but shortcut creation failed: " + e.Message; }
-            status.Text = $"Installed to {InstallPath}. {shortcutStatus}" + (backup is null ? "" : $"\nPrevious application files preserved at {backup}.");
+                CreateShortcut(Environment.SpecialFolder.Programs, "Start menu")
+            };
+            if (createDesktopShortcut)
+                shortcutResults.Add(CreateShortcut(Environment.SpecialFolder.DesktopDirectory, "Desktop"));
+            status.Text = "HWAutoClick installed. " + string.Join(" ", shortcutResults) +
+                (backup is null ? "" : $"\nPrevious application files preserved at {backup}.");
         });
         program.Click += async (_, _) => await Work(async () =>
         {
@@ -69,6 +90,24 @@ internal sealed class SetupWindow : Window
                 try { Directory.Delete(payload.Result, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         };
     }
+    private static string CreateShortcut(Environment.SpecialFolder location, string label)
+    {
+        try
+        {
+            string folder = Environment.GetFolderPath(location);
+            if (string.IsNullOrEmpty(folder)) throw new IOException($"The {label} folder is unavailable.");
+            Directory.CreateDirectory(folder);
+            var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new IOException("Windows shortcut service unavailable.");
+            dynamic shell = Activator.CreateInstance(type)!;
+            dynamic link = shell.CreateShortcut(Path.Combine(folder, "HWAutoClick.lnk"));
+            link.TargetPath = Path.Combine(InstallPath, "HWAutoClick.exe");
+            link.WorkingDirectory = InstallPath;
+            link.Save();
+            return $"{label} shortcut created.";
+        }
+        catch (Exception e) { return $"{label} shortcut could not be created: {e.Message}"; }
+    }
+
     private async Task Work(Func<Task> action)
     {
         busy = true; controls.IsEnabled = false; status.Text = "Preparing bundled software and firmware…";

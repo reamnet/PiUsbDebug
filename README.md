@@ -14,7 +14,7 @@ This board is a separate USB mouse alongside your existing mouse. It uses the bo
 - [Firmware upload guide](docs/firmware-setup.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Build validation and limitations](docs/validation.md) · [Changelog](CHANGELOG.md)
 
-Downloads are stored in the repository's `downloads/` directory. Firmware **1.2.0** is included and must be uploaded deliberately for board F24 output; pull-down requires 1.1.0 or newer. The EXE includes the settings GUI and F24 recording helper; no separate launcher configuration is required.
+Downloads are stored in the repository's `downloads/` directory. Firmware **1.2.1** is included and fixes long-idle click timing. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. The setup EXE offers an optional desktop shortcut. The EXE includes the settings GUI and F24 recording helper; no separate launcher configuration is required.
 
 ## First use
 
@@ -45,7 +45,7 @@ The **Input monitor** shows standard Raw Input buttons, relevant key down/up eve
 
 ## F24 key output and G HUB recording
 
-Choose **F24 (software)** or **F24 (board)** in the **Mouse / key action** dropdown to send a single F24 press/release from a different trigger key. Software mode works without a connected board or firmware update. Board mode needs the included **1.2.0** firmware and uses the Pro Micro's USB keyboard report, alongside its existing USB mouse and CDC serial functions.
+Choose **F24 (software)** or **F24 (board)** in the **Action** dropdown to send a single F24 press/release from a different trigger key. Software mode works without a connected board or firmware update. Board mode needs firmware **1.2.0 or newer** and uses the Pro Micro's USB keyboard report, alongside its existing USB mouse and CDC serial functions.
 
 For easy G HUB macro recording, use the built-in **F24 key · G HUB macro helper**: select an output, click **Send F24 in 5 seconds**, then switch to G HUB and record a **No Repeat** macro. Save its F24 down/up pair and assign it to a mouse button. If G HUB ignores software input, try board mode after deliberately updating firmware. Recording compatibility needs a Windows/G HUB check; it has not been established in the cloud. See the [F24 walkthrough](docs/user-guide.md#send-f24-and-record-it-in-g-hub).
 

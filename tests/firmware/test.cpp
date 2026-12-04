@@ -1,7 +1,7 @@
 #include <iostream>
 #include <stdexcept>
 #include "fakes/Mouse.h"
-uint32_t fakeUs = 0;
+uint64_t fakeUs = 0;
 #include "../../firmware/HWAutoClick/HWAutoClick.ino"
 int passed = 0;
 void check(bool ok, const char* name) { if (!ok) throw std::runtime_error(name); ++passed; std::cout << "PASS " << name << '\n'; }
@@ -13,7 +13,7 @@ void send(uint8_t op, uint16_t value = 0, bool corrupt = false) {
 void advance(uint32_t us) { fakeUs += us; loop(); }
 int main() {
  setup(); check(Mouse.buttons == 0 && boardId == 0 && !armed, "Safe unpaired startup");
- send('?'); check(Serial.output.find("HWAC/1|1.2.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
+ send('?'); check(Serial.output.find("HWAC/1|1.2.1|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
  Serial.input.push_back('C'); loop(); check(Mouse.events.empty(), "Unframed noise never clicks");
  send('P', 0x5678); send('Q', 0x1234); check(boardId == 0x12345678 && !armed, "Explicit pairing persists identity without arming");
  send('C', 5); check(Mouse.events.empty(), "Unarmed clicks rejected");
@@ -88,6 +88,19 @@ int main() {
  check(!HID().f24Down() && HID().reports.size() == keys, "F24 never repeats autonomously");
  for (int i = 0; i < 20; ++i) send('F', 5);
  check(count == 16 && HID().f24Down(), "F24 uses the bounded click queue");
+ send('X');
+
+ advance(1000); send('C', 5); advance(5000); advance(1000);
+ for (int i = 0; i < 9000; ++i) { advance(250000); send('K'); }
+ send('C', 5);
+ check(armed && Mouse.buttons == 1 && count == 0, "First click works after over 36 minutes with heartbeat only");
+ advance(5000);
+ fakeUs = UINT32_MAX - 3000ULL;
+ send('X');
+ send('C', 2); advance(2500); send('F', 5);
+ check(Mouse.buttons == 0 && !HID().f24Down() && count == 1, "Queued output waits for the full gap near micros rollover");
+ advance(1000);
+ check(HID().f24Down() && count == 0, "The report gap expires across micros rollover");
  send('X');
 
  Hwac::Parser p; uint8_t op = 0; uint16_t value = 0;
