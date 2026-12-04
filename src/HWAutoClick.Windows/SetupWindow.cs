@@ -73,8 +73,11 @@ internal sealed class SetupWindow : Window
         {
             if (ApplicationRunning()) throw new IOException("Exit HWAutoClick from its tray menu before programming with setup.");
             string source = await GetPayload();
-            new BoardProgrammerWindow(source) { Owner = this }.ShowDialog();
-            status.Text = "Board programmer closed. Use Launch after a successful upload, then Refresh and Connect / pair selected in the app.";
+            var programmer = new BoardProgrammerWindow(source) { Owner = this };
+            programmer.ShowDialog();
+            status.Text = programmer.FirmwareVerified
+                ? "Firmware verified. Launch the controller and connect or pair the board if needed."
+                : "Board programmer closed.";
         });
         launch.Click += (_, _) =>
         {

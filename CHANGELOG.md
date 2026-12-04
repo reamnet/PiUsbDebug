@@ -1,5 +1,11 @@
 # Changelog
 
+## Guided firmware upgrade
+
+- The board upgrader waits for a double-reset before following a recognized Caterina bootloader, avoiding the race to refresh and select its temporary COM port.
+- Recognized application ports keep automatic reset. The controller releases its serial handle before opening the upgrader, and stale USB registry entries no longer supply port identities.
+- Connection, chip-signature, and verification errors now have short recovery instructions alongside the detailed AVRDUDE log.
+
 ## Idle recovery and Windows setup
 
 - The controller rechecks and re-arms the verified board after a missed lease or a board reset. Applied mappings stay in effect while pending holds, repeats, and movement are canceled.

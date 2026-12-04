@@ -16,7 +16,8 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
     private readonly Diagnostics log;
     private readonly Task worker;
     private SerialPort? serial;
-    private int queued, generation, stopRequested, scanRequested = 1, disconnectRequested;
+    private int queued, generation, stopRequested, scanRequested = 1;
+    private TaskCompletionSource? disconnectRequested;
     private readonly MotionMailbox motionMailbox = new();
     private volatile bool connected;
     private volatile bool autoConnect;
@@ -60,11 +61,16 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
         EmergencyStop();
     }
 
-    public void Disconnect()
+    public void Disconnect() => _ = DisconnectAsync();
+
+    public Task DisconnectAsync()
     {
         manualDisconnect = true;
-        Interlocked.Exchange(ref disconnectRequested, 1);
+        Interlocked.Exchange(ref connectPort, null);
+        var request = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var pending = Interlocked.CompareExchange(ref disconnectRequested, request, null);
         EmergencyStop();
+        return (pending ?? request).Task;
     }
     public bool TrySend(Command command)
     {
@@ -198,7 +204,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
         var matches = new List<string>();
         foreach (var candidate in devices.Where(d => d.LikelyBoard))
         {
-            if (cancellation.IsCancellationRequested) return;
+            if (cancellation.IsCancellationRequested || manualDisconnect) return;
             try
             {
                 using var p = Open(candidate.Port);
@@ -210,6 +216,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException)
             { log.Write($"Probe {candidate.Port}: {e.Message}"); }
         }
+        if (manualDisconnect) return;
         if (matches.Count == 1) Attach(matches[0], false);
         else if (matches.Count > 1) SetStatus("Multiple matching boards. Select the intended COM port and Connect.");
         else if (wanted.HasValue) SetStatus($"Waiting for paired board {wanted.Value:X8}. No other board will be selected automatically.");
@@ -246,7 +253,11 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
             {
                 try
                 {
-                    if (Interlocked.Exchange(ref disconnectRequested, 0) != 0) { Close(); SetStatus("Disconnected by user."); }
+                    if (Interlocked.Exchange(ref disconnectRequested, null) is { } disconnect)
+                    {
+                        try { Close(); SetStatus("Disconnected by user."); }
+                        finally { disconnect.TrySetResult(); }
+                    }
                     var port = Interlocked.Exchange(ref connectPort, null);
                     if (port is not null) Attach(port, true);
                     if (Interlocked.Exchange(ref scanRequested, 0) != 0 || (!connected && DateTime.UtcNow >= nextScan))
@@ -289,7 +300,11 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
                 wake.WaitOne(connected ? 10 : 250); // Wake is signaled immediately for input; this is idle/health polling only.
             }
         }
-        finally { Close(); }
+        finally
+        {
+            Close();
+            Interlocked.Exchange(ref disconnectRequested, null)?.TrySetCanceled();
+        }
     }
     private void SetStatus(string text) { Volatile.Write(ref status, text); log.Write(text); }
     public void Dispose()

@@ -17,15 +17,50 @@ public static class BoardProgramming
         "VID_2A03&PID_8037" => "VID_2A03&PID_0037",
         _ => null
     };
-    public static string? FindBootloader(ProgrammingPort selected, IReadOnlyCollection<ProgrammingPort> before, IReadOnlyCollection<ProgrammingPort> now)
+    public static bool IsBootloader(string? usbIdentity) => usbIdentity?.ToUpperInvariant() is
+        "VID_1B4F&PID_9205" or "VID_2341&PID_0036" or "VID_2341&PID_0037" or "VID_2A03&PID_0036" or "VID_2A03&PID_0037";
+
+    public static bool IsUnsupportedProMicro(string? usbIdentity) => usbIdentity?.ToUpperInvariant() is
+        "VID_1B4F&PID_9203" or "VID_1B4F&PID_9204";
+
+    public static string? FindBootloader(ProgrammingPort? selected, IReadOnlyCollection<ProgrammingPort> before,
+        IReadOnlyCollection<ProgrammingPort> now, bool manualReset = false, bool selectedPortDisappeared = false)
     {
-        string? expected = BootloaderIdentity(selected.UsbIdentity);
-        if (expected is null) return null; // Never guess a port for an unknown clone.
-        var matches = now.Where(p => string.Equals(p.UsbIdentity, expected, StringComparison.OrdinalIgnoreCase) &&
-            (p.Port.Equals(selected.Port, StringComparison.OrdinalIgnoreCase) || !before.Any(b => b.Port.Equals(p.Port, StringComparison.OrdinalIgnoreCase)))).ToArray();
-        if (matches.Length > 1) throw new IOException("Multiple new bootloader ports found. Connect only the intended board and retry.");
+        string? expected = BootloaderIdentity(selected?.UsbIdentity);
+        if (expected is null && !manualReset) return null;
+        // An unknown application port must leave or become a recognized bootloader before we follow a new port.
+        if (expected is null && selected is not null && now.Any(p => Same(p.Port, selected.Port) && Same(p.UsbIdentity, selected.UsbIdentity)))
+            return null;
+        var matches = now.Where(candidate =>
+            (expected is null ? IsBootloader(candidate.UsbIdentity) : Same(candidate.UsbIdentity, expected)) &&
+            (!before.Any(p => Same(p.Port, candidate.Port)) ||
+             (selected is not null && Same(selected.Port, candidate.Port) &&
+              (selectedPortDisappeared || (selected.UsbIdentity is not null && !Same(selected.UsbIdentity, candidate.UsbIdentity))))))
+            .ToArray();
+        if (matches.Length > 1) throw new IOException("More than one bootloader appeared. Disconnect other boards and try again.");
         return matches.SingleOrDefault()?.Port;
     }
+
+    private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    public static string DescribeUploadFailure(string port, int exitCode, string output)
+    {
+        bool Contains(string value) => output.Contains(value, StringComparison.OrdinalIgnoreCase);
+
+        if (Contains("verification error") || Contains("verification mismatch"))
+            return $"Read-back verification failed on {port}. Check the USB cable, then retry with Wait for double-reset.";
+        var reportedSignature = System.Text.RegularExpressions.Regex.Match(output, @"device signature\s*=\s*0x([0-9a-f]{6})",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (reportedSignature.Success && reportedSignature.Groups[1].Value.ToUpperInvariant() is not ("000000" or "FFFFFF" or "1E9587"))
+            return $"The chip on {port} reported 0x{reportedSignature.Groups[1].Value}. Select the intended 5V/16MHz ATmega32U4 Pro Micro.";
+        if (Contains("cannot open port") || Contains("can't open device"))
+            return $"Could not open {port}. Close other serial tools, then click Wait for double-reset and reset the board when prompted.";
+        if (Contains("signature") || Contains("butterfly_recv") || Contains("butterfly_send") ||
+            Contains("unable to write") || Contains("initialization failed"))
+            return $"The Caterina bootloader did not stay in communication on {port}. Click Wait for double-reset, then double-tap reset when prompted.";
+        return $"AVRDUDE exited with code {exitCode} on {port}. See the programmer log for details.";
+    }
+
     public static string[] UploadArguments(string config, string hex, string port)
     {
         if (!port.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || !int.TryParse(port.AsSpan(3), out int number) || number < 1 || port[3..].Any(c => c is < '0' or > '9'))

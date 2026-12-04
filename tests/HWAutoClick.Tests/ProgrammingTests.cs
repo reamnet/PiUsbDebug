@@ -19,11 +19,38 @@ static class ProgrammingTests
         check(BoardProgramming.FindBootloader(selected, [selected], [boot]) == "COM8", "Programmer follows a new matching Pro Micro bootloader port");
         check(BoardProgramming.FindBootloader(selected, [selected, boot], [boot]) is null, "Programmer does not select another board's preexisting bootloader port");
         check(BoardProgramming.FindBootloader(selected, [selected], [new("COM4", boot.UsbIdentity)]) == "COM4", "Programmer supports a bootloader returning on the same COM number");
-        check(BoardProgramming.FindBootloader(new("COM4", null), [selected], [boot]) is null, "Unknown USB identities require explicit manual bootloader selection");
+        check(BoardProgramming.FindBootloader(new("COM4", null), [selected], [boot]) is null, "Automatic reset requires a known application USB identity");
         check(BoardProgramming.FindBootloader(selected, [selected], [new("COM8", "VID_1B4F&PID_9203")]) is null, "Automatic reset does not select a 3.3V Pro Micro bootloader");
         bool ambiguous = false;
         try { BoardProgramming.FindBootloader(selected, [selected], [boot, new("COM9", boot.UsbIdentity)]); } catch (IOException) { ambiguous = true; }
         check(ambiguous, "Multiple new matching bootloaders stop automatic programming");
+        var unknownApplication = new ProgrammingPort("COM4", null);
+        check(BoardProgramming.FindBootloader(unknownApplication, [unknownApplication], [boot], manualReset: true) == "COM8",
+            "Double-reset watch follows a newly appeared known bootloader for a generic application port");
+        check(BoardProgramming.FindBootloader(unknownApplication, [unknownApplication], [unknownApplication, boot], manualReset: true) is null,
+            "Double-reset watch waits for the selected generic application port to leave");
+        check(BoardProgramming.FindBootloader(null, [boot], [boot], manualReset: true) is null,
+            "Double-reset watch never uses a bootloader that was already on an unrelated port");
+        var reused = new ProgrammingPort("com4", boot.UsbIdentity);
+        check(BoardProgramming.FindBootloader(unknownApplication, [unknownApplication], [reused], manualReset: true) is null &&
+            BoardProgramming.FindBootloader(unknownApplication, [unknownApplication], [reused], manualReset: true,
+                selectedPortDisappeared: true) == "com4",
+            "A generic COM number is reused only after the watcher sees the application port disappear");
+        check(BoardProgramming.FindBootloader(null, [], [new("COM8", "VID_1B4F&PID_9203")], manualReset: true) is null &&
+            BoardProgramming.IsUnsupportedProMicro("vid_1b4f&pid_9204"),
+            "Double-reset watch and explicit selection reject known 3.3V/8MHz Pro Micro identities");
+        ambiguous = false;
+        try { BoardProgramming.FindBootloader(null, [], [boot, new("COM9", boot.UsbIdentity)], manualReset: true); }
+        catch (IOException) { ambiguous = true; }
+        check(ambiguous, "Manual reset watch stops when two matching bootloaders appear");
+
+        const string transportFailure = "Error: unable to write: sorry no info avail\nError: butterfly_send(pgm, L, 1) failed";
+        check(BoardProgramming.DescribeUploadFailure("COM8", 1, transportFailure).Contains("Wait for double-reset"),
+            "The captured AVRDUDE transport error suggests watching for the bootloader before resetting");
+        check(BoardProgramming.DescribeUploadFailure("COM8", 1, "Device signature = 0x1e950f\n" + transportFailure).Contains("0x1e950f"),
+            "A real signature mismatch takes precedence over bootloader cleanup errors");
+        check(BoardProgramming.DescribeUploadFailure("COM8", 1, "Verification error\n" + transportFailure).Contains("Read-back verification failed"),
+            "A post-write verification error takes precedence over bootloader cleanup errors");
         var args = BoardProgramming.UploadArguments("C:/a path/avrdude.conf", "C:/a path/firmware.hex", "COM12");
         check(args.Contains("flash:w:C:/a path/firmware.hex:i") && args.Contains("atmega32u4") && args.Contains("avr109") && args.Contains("-D") && !args.Any(a => a is "-V" or "-F" or "-e") && !args.Any(a => a.Contains("eeprom", StringComparison.OrdinalIgnoreCase)), "Upload arguments retain signature/read-back verification and avoid EEPROM/fuse/chip erase");
         Reject(() => BoardProgramming.UploadArguments("config", "hex", "COM1 -F"), "Malformed COM port rejected");

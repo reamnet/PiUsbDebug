@@ -1,5 +1,9 @@
 # Validation report
 
+## Guided firmware upgrade
+
+The Windows solution cross-builds with zero warnings and errors. The 214 managed checks cover guided bootloader selection, an existing unrelated COM port, COM-number reuse, ambiguous candidates, and the reported AVRDUDE error. All 58 firmware simulations pass. Firmware remains at 1.2.1. Windows USB re-enumeration timing and upload/read-back on a physical board still require native acceptance.
+
 ## Idle recovery and Windows setup
 
 The Windows solution cross-builds with zero warnings and errors. The 205 managed checks cover interruption cancellation, retained mapping enable state, and fresh input after recovery. The 58 firmware simulations include more than 36 minutes of heartbeat-only idle and a report gap across the microsecond counter rollover. The Pro Micro firmware and Windows x64 packages are built. Windows UI, shortcut behavior, serial recovery, sleep/resume, and physical board checks require Windows and hardware. See [the idle and reconnect acceptance checks](testing.md#idle-and-reconnect-acceptance-windows--physical-board).

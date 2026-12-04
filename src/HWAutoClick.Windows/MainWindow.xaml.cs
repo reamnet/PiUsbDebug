@@ -26,7 +26,7 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer f24Timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private int f24Generation, scheduledF24Generation, f24Seconds;
     private bool scheduledBoardF24;
-    private bool loading, exiting;
+    private bool loading, exiting, firmwareProgramming;
     private KeyBinding? recordingBinding;
     private SerialDevice[] lastDevices = [];
     private Window? inputMonitorWindow;
@@ -97,7 +97,7 @@ public partial class MainWindow : Window
         menu.Items.Add("Enable", null, (_, _) => Dispatcher.Invoke(() => SetEnabled(true)));
         menu.Items.Add("Disable", null, (_, _) => Dispatcher.Invoke(() => SetEnabled(false)));
         menu.Items.Add("Open Settings", null, (_, _) => Dispatcher.Invoke(OpenSettings));
-        menu.Items.Add("Reconnect Arduino", null, (_, _) => connection.Refresh());
+        menu.Items.Add("Reconnect Arduino", null, (_, _) => Dispatcher.Invoke(() => { if (!firmwareProgramming) connection.Refresh(); }));
         menu.Items.Add("Test Click", null, (_, _) => Dispatcher.Invoke(() => Test('C')));
         menu.Items.Add("Exit", null, (_, _) => Dispatcher.Invoke(Exit));
         tray.ContextMenuStrip = menu; tray.DoubleClick += (_, _) => Dispatcher.Invoke(OpenSettings);
@@ -419,13 +419,34 @@ public partial class MainWindow : Window
         inputMonitorWindow.Closed += (_, _) => inputMonitorWindow = null;
         inputMonitorWindow.Show(); Notice.Text = "Mappings paused for input inspection. Re-enable them when ready.";
     }
-    private void FirmwareClick(object sender, RoutedEventArgs e)
+    private async void FirmwareClick(object sender, RoutedEventArgs e)
     {
         if (File.Exists(Path.Combine(AppContext.BaseDirectory, "programmer", "manifest.json")))
         {
-            StopOutputs(); settings.Enabled = false; EnabledBox.IsChecked = false; connection.Disconnect();
-            new BoardProgrammerWindow(AppContext.BaseDirectory) { Owner = this }.ShowDialog();
-            Notice.Text = "After programming, Refresh devices and Connect / pair selected. Enable mappings when ready.";
+            if (firmwareProgramming) return;
+            firmwareProgramming = true;
+            tray.ContextMenuStrip!.Enabled = false;
+            IsEnabled = false;
+            try
+            {
+                SetEnabled(false);
+                Notice.Text = "Releasing the board’s serial port…";
+                await connection.DisconnectAsync().WaitAsync(TimeSpan.FromSeconds(10));
+                if (exiting) return;
+                IsEnabled = true;
+                var programmer = new BoardProgrammerWindow(AppContext.BaseDirectory) { Owner = this };
+                programmer.ShowDialog();
+                if (programmer.FirmwareVerified) connection.Refresh();
+                Notice.Text = programmer.FirmwareVerified
+                    ? "Firmware verified. Connect or pair the application port if needed, then enable mappings."
+                    : "Mappings are paused. Reconnect the board when ready.";
+            }
+            catch (Exception error) { Notice.Text = $"Could not open firmware setup: {error.Message}"; }
+            finally
+            {
+                firmwareProgramming = false;
+                if (!exiting) { IsEnabled = true; tray.ContextMenuStrip!.Enabled = true; }
+            }
             return;
         }
         string file = Path.Combine(AppContext.BaseDirectory, "docs", "firmware-setup.md");

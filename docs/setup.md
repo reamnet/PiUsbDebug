@@ -17,16 +17,18 @@ Supported target: **ATmega32U4 Pro Micro, 5V / 16MHz, with a working factory Cat
 
 1. Connect only the intended board using a USB data cable. Close Serial Monitor and other serial tools. Exit the controller when programming from setup.
 2. Click **Open board programmer** in setup. For later updates, **Firmware setup** in the installed controller opens the same programmer and stops/disconnects its outputs.
-3. **Refresh ports**, explicitly select the board's COM port, and check the board-type/replacement confirmation. No port is selected automatically.
-4. Click **Flash bundled firmware**. Automatic mode uses a 1200-baud reset for recognized Pro Micro/ATmega32U4 metadata, then follows a matching new bootloader port. It refuses ambiguous matches and does not pick a preexisting unrelated bootloader port.
-5. Keep USB connected until completion. AVRDUDE checks the chip signature, writes application flash, and verifies by reading it back. EEPROM pairing, fuses, lock bits, and the bootloader are not programmed; signature mismatches are never overridden.
-6. Read the log. Successful upload/read-back confirms written firmware, **not** Windows mouse/keyboard delivery. Wait for USB re-enumeration; unplug/replug if needed. Launch the app, **Refresh**, select its application COM port, and **Connect / pair selected**. Fresh boards are paired only by that explicit action. Review settings and enable mappings when ready.
+3. Select the board’s current COM port and confirm that you connected only the intended board and want to replace its sketch.
+4. Click **Upgrade firmware**. The app resets a recognized application port at 1200 baud, then follows its bootloader. A recognized bootloader port can be used directly. A generic port starts the guided reset watch.
+5. If the COM port is missing or automatic reset fails, click **Wait for double-reset**. Double-tap the board’s reset only after the prompt. The app watches for up to 30 seconds and starts the upload as soon as a supported bootloader appears. There is no need to refresh or pick the temporary COM port during its brief window.
+6. Keep the board connected while AVRDUDE checks the chip signature, writes the sketch, and verifies it by reading it back. After success, wait for the application COM port to reappear. Connect or pair it if needed, then enable mappings when ready.
 
-### Manual bootloader / recovery
+### Recovery and custom bootloaders
 
-For an unknown clone, absent application port, or a board already in its bootloader: check **Already in bootloader mode**. Double-tap the reset control if supported (follow your board vendor's instructions), quickly Refresh, choose the temporary bootloader COM port, confirm the target, and Flash while the bootloader is active. This uploads only to the explicitly selected port, without searching for another. If it times out, reset/select again. An incomplete sketch upload can normally be retried through the intact factory bootloader.
+If the log reports an invalid signature with `butterfly_send` or `unable to write`, retry with **Wait for double-reset**. Those messages can appear if the bootloader timed out, Windows closed the COM port, or the selected port was running the application. If the watch finds nothing, check the USB data cable and the board’s reset procedure. Open **Programmer log** for AVRDUDE’s full output.
 
-Closing the programmer during upload is blocked; wait for the result. Uploads time out after two minutes and report failure instead of claiming success. No packaging command or ordinary application launch flashes a board automatically.
+The watch ignores unrelated bootloader ports that were already present and stops if more than one matching port appears. A clone whose bootloader uses a custom USB identity can use **Advanced port selection**. Select only its live bootloader COM port and click **Flash selected bootloader port**. A known 3.3V/8MHz Pro Micro is rejected.
+
+Canceling the wait is available before writing starts. During writing and verification, leave the upgrader open. EEPROM pairing, fuses, lock bits, and the bootloader are preserved. Uploads time out after two minutes and report failure.
 
 ## Test after upload or reconnect
 

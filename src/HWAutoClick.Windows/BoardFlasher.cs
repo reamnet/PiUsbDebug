@@ -4,36 +4,70 @@ using HWAutoClick.Core;
 
 namespace HWAutoClick.Windows;
 
+internal enum UpgradeMode { Automatic, WaitForReset, SelectedBootloader }
+
 internal static class BoardFlasher
 {
-    public static async Task Flash(string root, SerialDevice selected, bool bootloaderMode, Action<string> log)
+    public static async Task Flash(string root, SerialDevice? selected, UpgradeMode mode, CancellationToken waitCancellation,
+        Action<string, bool> status, Action<string> log)
     {
         string firmwareVersion = BoardProgramming.VerifyPackage(root);
-        var before = SerialDevices.Enumerate().Select(p => new ProgrammingPort(p.Port, p.UsbIdentity)).ToArray();
-        if (!before.Any(p => p.Port.Equals(selected.Port, StringComparison.OrdinalIgnoreCase)))
-            throw new IOException("Selected port is no longer connected. Refresh and select the board again.");
-        string port = selected.Port;
-        if (!bootloaderMode)
+        ProgrammingPort[] before = ReadPorts();
+        ProgrammingPort? current = before.FirstOrDefault(p => p.Port.Equals(selected?.Port, StringComparison.OrdinalIgnoreCase));
+        if (BoardProgramming.IsUnsupportedProMicro(current?.UsbIdentity ?? selected?.UsbIdentity))
+            throw new IOException("This port identifies a 3.3V/8MHz Pro Micro. The bundled firmware requires the 5V/16MHz model.");
+
+        if (mode != UpgradeMode.WaitForReset && (current is null || !string.Equals(current.UsbIdentity, selected?.UsbIdentity, StringComparison.OrdinalIgnoreCase)))
+            throw new IOException("The selected port disappeared or changed. Click Wait for double-reset to catch the next bootloader port.");
+
+        string port;
+        if (mode == UpgradeMode.SelectedBootloader || (mode == UpgradeMode.Automatic && BoardProgramming.IsBootloader(current?.UsbIdentity)))
         {
-            if (BoardProgramming.BootloaderIdentity(selected.UsbIdentity) is null)
-                throw new IOException("This board's USB identity is not recognized for automatic reset. Use manual bootloader mode and explicitly select its bootloader COM port.");
-            log($"Resetting selected board on {port} into its factory bootloader…");
-            await Task.Run(() =>
-            {
-                using var serial = new SerialPort(port, 1200) { DtrEnable = true, ReadTimeout = 250, WriteTimeout = 250 };
-                serial.Open(); serial.DtrEnable = false; // Standard Caterina 1200-baud touch.
-            });
-            var elapsed = Stopwatch.StartNew();
-            string? found = null;
-            while (elapsed.Elapsed < TimeSpan.FromSeconds(15))
-            {
-                await Task.Delay(80);
-                var now = SerialDevices.Enumerate().Select(p => new ProgrammingPort(p.Port, p.UsbIdentity)).ToArray();
-                found = BoardProgramming.FindBootloader(new(selected.Port, selected.UsbIdentity), before, now);
-                if (found is not null) break;
-            }
-            port = found ?? throw new IOException("No matching bootloader port appeared. Double-reset the board, select manual bootloader mode, refresh, and choose its bootloader port.");
+            if (BoardProgramming.BootloaderIdentity(current!.UsbIdentity) is not null)
+                throw new IOException("The selected COM port is running the application. Use Upgrade firmware or Wait for double-reset.");
+            port = current.Port;
         }
+        else
+        {
+            bool automaticReset = mode == UpgradeMode.Automatic && BoardProgramming.BootloaderIdentity(current?.UsbIdentity) is not null;
+            if (automaticReset)
+            {
+                status($"Resetting the board on {current!.Port}…", true);
+                waitCancellation.ThrowIfCancellationRequested();
+                try
+                {
+                    using var serial = new SerialPort(current.Port, 1200) { DtrEnable = true };
+                    serial.Open();
+                    serial.DtrEnable = false; // Trigger the application USB core's Caterina reset.
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    throw new IOException($"Could not reset {current.Port}. Close other serial tools, or click Wait for double-reset.", e);
+                }
+            }
+            else status("Double-tap the board’s reset now. The upgrader is watching for its bootloader.", true);
+
+            var elapsed = Stopwatch.StartNew();
+            bool selectedPortDisappeared = false;
+            string? found = null;
+            TimeSpan wait = TimeSpan.FromSeconds(automaticReset ? 15 : 30);
+            while (elapsed.Elapsed < wait)
+            {
+                waitCancellation.ThrowIfCancellationRequested();
+                var ports = ReadPorts();
+                selectedPortDisappeared |= current is not null && !ports.Any(p => p.Port.Equals(current.Port, StringComparison.OrdinalIgnoreCase));
+                found = BoardProgramming.FindBootloader(current, before, ports, manualReset: !automaticReset,
+                    selectedPortDisappeared: selectedPortDisappeared);
+                if (found is not null) break;
+                await Task.Delay(75, waitCancellation).ConfigureAwait(false);
+            }
+            port = found ?? throw new IOException(automaticReset
+                ? "The automatic reset did not expose a matching bootloader. Click Wait for double-reset and reset the board when prompted."
+                : "No supported bootloader appeared in 30 seconds. Check the USB data cable and repeat the double-reset. For a custom bootloader USB ID, use Advanced with its live bootloader COM port.");
+        }
+
+        status($"Writing and verifying firmware {firmwareVersion} on {port}…", false);
+        waitCancellation.ThrowIfCancellationRequested();
         log($"Programming {port}: ATmega32U4, firmware {firmwareVersion}. Signature and read-back verification enabled.");
         var start = new ProcessStartInfo(Path.Combine(root, "programmer", "avrdude.exe"))
         {
@@ -44,22 +78,32 @@ internal static class BoardFlasher
             start.ArgumentList.Add(argument);
         using var process = new Process { StartInfo = start };
         process.Start();
-        async Task Read(StreamReader reader)
+        async Task<string> Read(StreamReader reader)
         {
-            string? line;
-            while ((line = await reader.ReadLineAsync()) is not null) log(line);
+            var output = new System.Text.StringBuilder();
+            while (await reader.ReadLineAsync().ConfigureAwait(false) is string line)
+            {
+                log(line);
+                output.AppendLine(line);
+            }
+            return output.ToString();
         }
-        Task stdout = Read(process.StandardOutput), stderr = Read(process.StandardError);
+        var stdout = Read(process.StandardOutput);
+        var stderr = Read(process.StandardError);
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-        try { await process.WaitForExitAsync(timeout.Token); }
+        try { await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false); }
         catch (OperationCanceledException)
         {
-            process.Kill(true); await process.WaitForExitAsync();
-            await Task.WhenAll(stdout, stderr);
-            throw new IOException("Upload timed out. The application may be incomplete; retry using the factory bootloader. Do not disconnect during a normal upload.");
+            process.Kill(true); await process.WaitForExitAsync().ConfigureAwait(false);
+            await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
+            throw new IOException("Upload timed out. The sketch may be incomplete. Retry with Wait for double-reset.");
         }
-        await Task.WhenAll(stdout, stderr);
-        if (process.ExitCode != 0) throw new IOException($"AVRDUDE failed (exit {process.ExitCode}). Read the log; check the bootloader port and retry. Firmware was not confirmed.");
-        log("Upload and read-back verification completed. Wait for the application COM port, then Refresh and Connect / pair selected in HWAutoClick.");
+        string[] output = await Task.WhenAll(stdout, stderr).ConfigureAwait(false);
+        if (process.ExitCode != 0)
+            throw new IOException(BoardProgramming.DescribeUploadFailure(port, process.ExitCode, string.Join("\n", output)));
+        status($"Firmware {firmwareVersion} uploaded and verified. Wait for the application COM port before reconnecting.", false);
     }
+
+    private static ProgrammingPort[] ReadPorts() =>
+        SerialDevices.Enumerate().Select(p => new ProgrammingPort(p.Port, p.UsbIdentity)).ToArray();
 }

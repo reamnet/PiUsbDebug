@@ -1,5 +1,6 @@
 using System.IO.Ports;
 using Microsoft.Win32;
+using System.Runtime.InteropServices;
 namespace HWAutoClick.Windows;
 internal sealed record SerialDevice(string Port, string Name, bool LikelyBoard, string? UsbIdentity = null)
 {
@@ -22,6 +23,8 @@ internal static class SerialDevices
                 using var parameters = instance?.OpenSubKey("Device Parameters");
                 var port = parameters?.GetValue("PortName") as string;
                 if (port is null || !ports.ContainsKey(port)) continue;
+                // Old USB instances remain in the registry after a COM number has been reused.
+                if (CM_Locate_DevNodeW(out _, $@"USB\{deviceName}\{instanceName}", 0) != 0) continue;
                 string name = instance?.GetValue("FriendlyName") as string ?? "USB serial board";
                 bool likely = new[] { "VID_1B4F", "VID_2341", "VID_2A03" }.Any(v => deviceName.StartsWith(v, StringComparison.OrdinalIgnoreCase)) ||
                     name.Contains("Pro Micro", StringComparison.OrdinalIgnoreCase) || name.Contains("Arduino", StringComparison.OrdinalIgnoreCase);
@@ -32,4 +35,7 @@ internal static class SerialDevices
         }
         return ports.Values.OrderBy(p => p.Port).ToArray();
     }
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint CM_Locate_DevNodeW(out uint devNode, string deviceId, uint flags);
 }
