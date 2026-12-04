@@ -16,19 +16,19 @@ package = a.package.resolve()
 with zipfile.ZipFile(package) as archive:
     if archive.testzip() is not None:
         raise RuntimeError('Release ZIP integrity failed')
-    for name in ('HWAutoClick.exe', 'HWAutoClick.hex', 'programmer/avrdude.exe', 'programmer/avrdude.conf', 'programmer/manifest.json'):
+    for name in ('HWAC.exe', 'HWAutoClick.hex', 'programmer/avrdude.exe', 'programmer/avrdude.conf', 'programmer/manifest.json'):
         archive.getinfo(name)
     payload = root/'artifacts/HWAutoClick-setup-payload.zip'
     with zipfile.ZipFile(payload, 'w', zipfile.ZIP_DEFLATED) as destination:
         for entry in archive.infolist():
-            if entry.filename != 'HWAutoClick.exe':
+            if entry.filename != 'HWAC.exe':
                 destination.writestr(entry, archive.read(entry))
 out = root/'artifacts/setup'
 subprocess.run([a.dotnet, 'publish', str(root/'src/HWAutoClick.Windows'), '-c', 'Release', '-r', 'win-x64',
     '--self-contained', 'true', '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
     '-p:PublishTrimmed=false', '-p:EnableCompressionInSingleFile=true', f'-p:InstallerPayload={payload}', '-o', str(out)], cwd=root, check=True)
-destination = root/'artifacts/HWAutoClick-Setup.exe'
-shutil.copy2(out/'HWAutoClick.exe', destination)
+destination = root/'artifacts/HWAC-Setup.exe'
+shutil.copy2(out/'HWAC.exe', destination)
 digest = hashlib.file_digest(destination.open('rb'), 'sha256').hexdigest()
 pathlib.Path(str(destination)+'.sha256').write_text(f'{digest}  {destination.name}\n')
 print(f'All-in-one setup: {destination} ({destination.stat().st_size:,} bytes)\nSHA256 {digest}')

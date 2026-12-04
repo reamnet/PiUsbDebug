@@ -51,7 +51,7 @@ if a.programmer:
     for name in ('avrdude.exe', 'avrdude.conf', 'COPYING.avrdude', 'avrdude-8.3-source.tar.gz'):
         if not (a.programmer/name).is_file(): p.error(f'Missing programmer dependency: {name}')
     shutil.copytree(a.programmer, out/'programmer')
-    manifest = {'firmwareVersion': '1.2.1', 'firmwareSha256': hashlib.file_digest((out/'HWAutoClick.hex').open('rb'), 'sha256').hexdigest(),
+    manifest = {'firmwareVersion': '1.3.0', 'firmwareSha256': hashlib.file_digest((out/'HWAutoClick.hex').open('rb'), 'sha256').hexdigest(),
         'toolHashes': {name: hashlib.file_digest((out/'programmer'/name).open('rb'), 'sha256').hexdigest() for name in ('avrdude.exe', 'avrdude.conf')}}
     (out/'programmer/manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
 # PublishSingleFile may embed runtime notices. Also ship the installed runtime pack's standalone notices.
@@ -63,10 +63,10 @@ for component in ('microsoft.netcore.app.runtime.win-x64', 'microsoft.windowsdes
             file = packs[-1]/name
             if file.exists():
                 dest = out/'runtime-notices'/component; dest.mkdir(parents=True, exist_ok=True); shutil.copy2(file, dest/name)
-archive = root/'artifacts/HWAutoClick-win-x64.zip'
+archive = root/'artifacts/HWAC-win-x64.zip'
 with zipfile.ZipFile(archive, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
     for f in sorted(out.rglob('*')):
         if f.is_file(): z.write(f, f.relative_to(out))
 digest = hashlib.file_digest(archive.open('rb'), 'sha256').hexdigest()
-(root/'artifacts/HWAutoClick-win-x64.zip.sha256').write_text(f'{digest}  {archive.name}\n')
+(root/'artifacts/HWAC-win-x64.zip.sha256').write_text(f'{digest}  {archive.name}\n')
 print(f'Packaged {archive} ({archive.stat().st_size:,} bytes)\nSHA256 {digest}')

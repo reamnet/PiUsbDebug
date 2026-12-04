@@ -23,6 +23,7 @@ public partial class MainWindow : Window
     private readonly PullDownEngine pullDown;
     private readonly KeyboardHook hook;
     private readonly Forms.NotifyIcon tray;
+    private readonly System.Drawing.Icon? appIcon;
     private readonly DispatcherTimer timer;
     private readonly DispatcherTimer f24Timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private int f24Generation, scheduledF24Generation, f24Seconds;
@@ -33,8 +34,9 @@ public partial class MainWindow : Window
     private long nextRecordingId;
     private SerialDevice[] lastDevices = [];
     private InputMonitorWindow? inputMonitorWindow;
+    private CpsTestWindow? cpsTestWindow;
     public bool StartHidden => settings.StartMinimized;
-    private sealed record KeyChoice(int Code, string Name);
+    internal sealed record KeyChoice(int Code, string Name);
     private sealed record ActionChoice(MouseAction Value, string Name);
     private static readonly KeyChoice[] KeyboardChoices = Enumerable.Range(1, 254).Where(Settings.IsKeyboardTrigger)
         .Select(v => new KeyChoice(v, KeyInterop.KeyFromVirtualKey(v).ToString()))
@@ -100,15 +102,40 @@ public partial class MainWindow : Window
         ActionColumn.ItemsSource = Enum.GetValues<MouseAction>().Select(a => new ActionChoice(a, a switch
         {
             MouseAction.RepeatLeft => "Auto-click Left (while held)", MouseAction.RepeatRight => "Auto-click Right (while held)",
-            MouseAction.SoftwareF24 => "F24 (software)", MouseAction.BoardF24 => "F24 (board)", _ => a.ToString()
+            MouseAction.SoftwareF24 => "F24 (software)", MouseAction.BoardF24 => "F24 (board)",
+            MouseAction.KeyboardMacro => "Keyboard macro", _ => a.ToString()
         })).ToArray();
         PullHotkey.ItemsSource = KeyboardChoices.Where(k => k.Code >= 8).ToArray();
         LoadControls();
         Notice.Text = problem ?? "For a new board, open Firmware setup under Board & F24.";
-        tray = new Forms.NotifyIcon { Icon = System.Drawing.SystemIcons.Application, Text = "HWAutoClick", Visible = true };
+        if (Environment.ProcessPath is string executable) appIcon = System.Drawing.Icon.ExtractAssociatedIcon(executable);
+        tray = new Forms.NotifyIcon { Icon = appIcon ?? System.Drawing.SystemIcons.Application, Text = "HWAC", Visible = true };
         var menu = new Forms.ContextMenuStrip();
         menu.Items.Add("Enable", null, (_, _) => Dispatcher.Invoke(() => SetEnabled(true)));
         menu.Items.Add("Disable", null, (_, _) => Dispatcher.Invoke(() => SetEnabled(false)));
+        var profilesMenu = new Forms.ToolStripMenuItem("Profiles");
+        menu.Items.Add(profilesMenu);
+        menu.Opening += (_, _) => Dispatcher.Invoke(() =>
+        {
+            foreach (var previous in profilesMenu.DropDownItems.Cast<Forms.ToolStripItem>().ToArray()) previous.Dispose();
+            profilesMenu.DropDownItems.Clear();
+            for (int index = 0; index < settings.Profiles.Count; index++)
+            {
+                int profileIndex = index;
+                var item = new Forms.ToolStripMenuItem(settings.Profiles[index].Name.Replace("&", "&&"))
+                {
+                    Checked = index == settings.ActiveProfile
+                };
+                item.Click += (_, _) => Dispatcher.Invoke(() =>
+                {
+                    if (profileIndex == settings.ActiveProfile) return;
+                    Profiles.SelectedIndex = profileIndex;
+                    Notice.Text = $"Profile {settings.Current.Name} selected. Enable mappings when ready.";
+                    tray.ShowBalloonTip(2000, "HWAC", $"{settings.Current.Name} selected. Mappings paused.", Forms.ToolTipIcon.Info);
+                });
+                profilesMenu.DropDownItems.Add(item);
+            }
+        });
         menu.Items.Add("Open Settings", null, (_, _) => Dispatcher.Invoke(OpenSettings));
         menu.Items.Add("Reconnect Arduino", null, (_, _) => Dispatcher.Invoke(() => { if (!firmwareProgramming) connection.Refresh(); }));
         menu.Items.Add("Test Click", null, (_, _) => Dispatcher.Invoke(() => Test('C')));
@@ -299,6 +326,11 @@ public partial class MainWindow : Window
         F24BoardStatus.Text = connection.Connected && connection.Identity?.SupportsF24 == true
             ? "Board F24 ready (firmware 1.2.0+)."
             : "Board F24 needs a connection with firmware 1.2.0+. Software F24 needs no board or firmware update.";
+        var leds = connection.Connected ? connection.LedSettings : null;
+        BoardLedButton.IsEnabled = leds is not null;
+        LedStatus.Text = leds is not null ? $"LED mode: {leds.Mode}." :
+            connection.Connected && connection.Identity?.SupportsLeds == true ? "Waiting for the board LED settings…" :
+            "Board LED controls require a connection with firmware 1.3.0 or newer.";
         PullStatus.Text = !connection.Connected ? "Pull-down: waiting for a board connection." :
             connection.Identity?.SupportsMotion != true ? "Pull-down needs firmware 1.1.0 or newer. Use Firmware setup to upload this release." :
             !connection.MotionReady ? "Pull-down paused: board USB identity unavailable. Refresh devices to identify its HID output safely." :
@@ -376,6 +408,29 @@ public partial class MainWindow : Window
 
     private bool CommitBindingEdit() => Bindings.CommitEdit(DataGridEditingUnit.Cell, true) &&
         Bindings.CommitEdit(DataGridEditingUnit.Row, true);
+
+    private void MacroClick(object sender, RoutedEventArgs e)
+    {
+        if (!CommitBindingEdit()) { Notice.Text = "Finish or correct the binding edit first."; return; }
+        var selected = Bindings.SelectedItem as KeyBinding;
+        if (selected is null && settings.Current.Bindings.Count >= 64) { Notice.Text = "Select an existing binding."; return; }
+        SetEnabled(false);
+        var binding = selected ?? new KeyBinding { Enabled = false };
+        var editor = new MacroEditorWindow(binding, keys, hook, engine, () => ++nextRecordingId, EnsureTriggerChoice, KeyName) { Owner = this };
+        bool? saved;
+        tray.ContextMenuStrip!.Enabled = false;
+        try { saved = editor.ShowDialog(); }
+        finally { if (!exiting) tray.ContextMenuStrip!.Enabled = true; }
+        if (saved != true || exiting) return;
+        binding.Trigger = editor.Trigger;
+        binding.Macro = editor.Result;
+        binding.Action = MouseAction.KeyboardMacro;
+        if (selected is null) settings.Current.Bindings.Add(binding);
+        Bindings.Items.Refresh();
+        Bindings.SelectedItem = binding;
+        Bindings.ScrollIntoView(binding);
+        Notice.Text = "Macro updated. Turn its row on, then enable mappings and save.";
+    }
 
     private void RecordClick(object sender, RoutedEventArgs e) => ToggleRecording(hidOnly: false);
     private void HidCaptureClick(object sender, RoutedEventArgs e) => ToggleRecording(hidOnly: true);
@@ -498,11 +553,57 @@ public partial class MainWindow : Window
     { StopOutputs(); settings = new(); LoadControls(); Notice.Text = "Defaults restored in the editor. Apply to save."; }
     private void DiagnosticsClick(object sender, RoutedEventArgs e)
     {
-        var text = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new System.Windows.Media.FontFamily("Consolas"), FontSize = 12 };
-        var window = new Window { Title = "Diagnostics · app timing excludes USB/HID delivery", Width = 900, Height = 500, Content = text, Owner = this };
+        var text = new TextBox { IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new System.Windows.Media.FontFamily("Consolas"), Foreground = System.Windows.Media.Brushes.Black, FontSize = 12 };
+        var layout = new DockPanel { Margin = new Thickness(16) };
+        var toolbar = new WrapPanel();
+        DockPanel.SetDock(toolbar, Dock.Top);
+        var copy = new Button { Content = "Copy report" };
+        var copied = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        toolbar.Children.Add(copy);
+        toolbar.Children.Add(copied);
+        layout.Children.Add(toolbar);
+        layout.Children.Add(text);
+        var window = new Window { Title = "HWAC · Diagnostics", Width = 900, Height = 520, Content = layout, Owner = this };
         var refresh = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        void Update() { text.Text = connection.Status + $"\nHost writes: {log.Sent}; dropped: {log.Dropped}\nNo per-click acknowledgment: actual lost clicks cannot be inferred from host writes alone.\n\n" + log.Snapshot(); text.ScrollToEnd(); }
+        void Update()
+        {
+            string board = connection.Connected && connection.Identity is { } identity
+                ? $"Firmware {identity.Firmware} · board {identity.IdText} · armed {identity.Armed}\nBoard clicks {identity.Clicks} · protocol errors {identity.Errors} · queue overflow {identity.Overflow}"
+                : "Board counters unavailable while disconnected.";
+            var macro = engine.MacroStatus;
+            string report = $"HWAC diagnostic report\n{Environment.OSVersion}\n{connection.Status}\n{board}\n" +
+                $"Raw mouse input {(hook.MouseInputAvailable ? "available" : "unavailable")} · last input {KeyName(Volatile.Read(ref hook.LastKey))}\n" +
+                $"Serial writes {log.Sent} · drops {log.Dropped} · last command {log.LastCommand}\n" +
+                $"Macros active {macro.Active} · started {macro.Started} · keyboard taps accepted {macro.StepsSent} · failed {macro.Failed}\n" +
+                "Serial writes count host commands. Use CPS test to measure clicks delivered to Windows.\n\n" + log.Snapshot();
+            if (text.Text != report) text.Text = report;
+        }
+        copy.Click += (_, _) =>
+        {
+            Update();
+            try { Clipboard.SetText(text.Text); copied.Text = "Report copied."; }
+            catch (System.Runtime.InteropServices.ExternalException) { copied.Text = "Clipboard is busy."; }
+        };
         refresh.Tick += (_, _) => Update(); window.Closed += (_, _) => refresh.Stop(); Update(); refresh.Start(); window.Show();
+    }
+
+    private void CpsTestClick(object sender, RoutedEventArgs e)
+    {
+        if (cpsTestWindow is not null) { cpsTestWindow.Activate(); return; }
+        var window = new CpsTestWindow { Owner = this };
+        cpsTestWindow = window;
+        window.Closed += (_, _) => cpsTestWindow = null;
+        window.Show();
+    }
+
+    private void BoardLedsClick(object sender, RoutedEventArgs e)
+    {
+        if (!connection.Connected || connection.Identity is not { SupportsLeds: true } identity ||
+            connection.LedSettings is not { } leds) return;
+        SetEnabled(false);
+        tray.ContextMenuStrip!.Enabled = false;
+        try { new BoardLedWindow(connection, identity.Id, leds) { Owner = this }.ShowDialog(); }
+        finally { if (!exiting) tray.ContextMenuStrip!.Enabled = true; }
     }
     private void InputMonitorClick(object sender, RoutedEventArgs e)
     {
@@ -583,5 +684,6 @@ public partial class MainWindow : Window
         if (exiting) return;
         exiting = true; Interlocked.Increment(ref f24Generation); f24Timer.Stop(); timer?.Stop(); hook?.Dispose(); engine?.Dispose(); pullDown?.Dispose(); connection?.Dispose();
         if (tray is not null) { tray.Visible = false; tray.Dispose(); }
+        appIcon?.Dispose();
     }
 }

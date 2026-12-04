@@ -10,18 +10,20 @@ internal sealed class SetupWindow : Window
 {
     internal const string PayloadResource = "HWAutoClick.Payload.zip";
     private static readonly string InstallPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "HWAutoClick");
+    private static readonly string InstalledExe = Path.Combine(InstallPath, "HWAC.exe");
+    private static readonly string LegacyExe = Path.Combine(InstallPath, "HWAutoClick.exe");
     private readonly StackPanel controls = new();
     private readonly TextBlock status = new() { Margin = new Thickness(0, 14, 0, 0) };
     private Task<string>? payload;
     private bool busy;
     public SetupWindow()
     {
-        Title = "HWAutoClick Setup";
+        Title = "HWAC Setup";
         Width = 700; Height = 635; MinWidth = 540; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         SetResourceReference(StyleProperty, typeof(Window));
         var panel = new StackPanel { Margin = new Thickness(24) };
-        panel.Children.Add(new TextBlock { Text = "HWAutoClick Setup", FontSize = 28, FontWeight = FontWeights.SemiBold });
+        panel.Children.Add(new TextBlock { Text = "HWAC Setup", FontSize = 28, FontWeight = FontWeights.SemiBold });
         var intro = new TextBlock { Text = "Install the Windows controller or program a Pro Micro. Setup works offline.", Margin = new Thickness(0, 6, 0, 18) };
         intro.SetResourceReference(ForegroundProperty, "Muted");
         panel.Children.Add(intro);
@@ -34,8 +36,8 @@ internal sealed class SetupWindow : Window
         var desktopShortcut = new CheckBox { Content = "Create a desktop shortcut" };
         installSection.Children.Add(desktopShortcut);
         var installActions = new WrapPanel();
-        var install = new Button { Content = "Install / update HWAutoClick", Style = (Style)FindResource("PrimaryButton") };
-        var launch = new Button { Content = "Launch installed app", IsEnabled = File.Exists(Path.Combine(InstallPath, "HWAutoClick.exe")) };
+        var install = new Button { Content = "Install / update HWAC", Style = (Style)FindResource("PrimaryButton") };
+        var launch = new Button { Content = "Launch installed app", IsEnabled = File.Exists(InstalledExe) || File.Exists(LegacyExe) };
         installActions.Children.Add(install);
         installActions.Children.Add(launch);
         installSection.Children.Add(installActions);
@@ -55,23 +57,24 @@ internal sealed class SetupWindow : Window
 
         install.Click += async (_, _) => await Work(async () =>
         {
-            if (ApplicationRunning()) throw new IOException("Exit HWAutoClick from its tray menu before installing/upgrading.");
+            if (ApplicationRunning()) throw new IOException("Exit HWAC from its tray menu before installing or upgrading.");
             bool createDesktopShortcut = desktopShortcut.IsChecked == true;
             string source = await GetPayload();
             string? backup = await Task.Run(() => SetupFiles.Install(source, InstallPath));
             launch.IsEnabled = true;
-            var shortcutResults = new List<string>
+            var shortcutResults = new List<string?>
             {
-                CreateShortcut(Environment.SpecialFolder.Programs, "Start menu")
+                CreateShortcut(Environment.SpecialFolder.Programs, "Start menu", requested: true),
+                CreateShortcut(Environment.SpecialFolder.DesktopDirectory, "Desktop", createDesktopShortcut)
             };
-            if (createDesktopShortcut)
-                shortcutResults.Add(CreateShortcut(Environment.SpecialFolder.DesktopDirectory, "Desktop"));
-            status.Text = "HWAutoClick installed. " + string.Join(" ", shortcutResults) +
+            try { StartupManager.MigrateExecutable(LegacyExe, InstalledExe); }
+            catch (Exception error) { shortcutResults.Add($"Could not update Windows startup. {error.Message}"); }
+            status.Text = "HWAC installed. " + string.Join(" ", shortcutResults.OfType<string>()) +
                 (backup is null ? "" : $"\nPrevious application files preserved at {backup}.");
         });
         program.Click += async (_, _) => await Work(async () =>
         {
-            if (ApplicationRunning()) throw new IOException("Exit HWAutoClick from its tray menu before programming with setup.");
+            if (ApplicationRunning()) throw new IOException("Exit HWAC from its tray menu before programming with setup.");
             string source = await GetPayload();
             var programmer = new BoardProgrammerWindow(source) { Owner = this };
             programmer.ShowDialog();
@@ -81,8 +84,8 @@ internal sealed class SetupWindow : Window
         });
         launch.Click += (_, _) =>
         {
-            string exe = Path.Combine(InstallPath, "HWAutoClick.exe");
-            if (!File.Exists(exe)) { status.Text = "Install HWAutoClick first."; return; }
+            string exe = File.Exists(InstalledExe) ? InstalledExe : LegacyExe;
+            if (!File.Exists(exe)) { status.Text = "Install HWAC first."; return; }
             try { Process.Start(new ProcessStartInfo(exe) { UseShellExecute = true, WorkingDirectory = InstallPath }); }
             catch (Exception e) { status.Text = "Launch failed: " + e.Message; }
         };
@@ -93,19 +96,25 @@ internal sealed class SetupWindow : Window
                 try { Directory.Delete(payload.Result, true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         };
     }
-    private static string CreateShortcut(Environment.SpecialFolder location, string label)
+    private static string? CreateShortcut(Environment.SpecialFolder location, string label, bool requested)
     {
         try
         {
             string folder = Environment.GetFolderPath(location);
             if (string.IsNullOrEmpty(folder)) throw new IOException($"The {label} folder is unavailable.");
-            Directory.CreateDirectory(folder);
+            string legacy = Path.Combine(folder, "HWAutoClick.lnk");
+            if (!requested && !File.Exists(legacy)) return null;
             var type = Type.GetTypeFromProgID("WScript.Shell") ?? throw new IOException("Windows shortcut service unavailable.");
             dynamic shell = Activator.CreateInstance(type)!;
-            dynamic link = shell.CreateShortcut(Path.Combine(folder, "HWAutoClick.lnk"));
-            link.TargetPath = Path.Combine(InstallPath, "HWAutoClick.exe");
+            bool migrate = File.Exists(legacy) && string.Equals((string)shell.CreateShortcut(legacy).TargetPath, LegacyExe, StringComparison.OrdinalIgnoreCase);
+            if (!requested && !migrate) return null;
+            Directory.CreateDirectory(folder);
+            dynamic link = shell.CreateShortcut(Path.Combine(folder, "HWAC.lnk"));
+            link.TargetPath = InstalledExe;
             link.WorkingDirectory = InstallPath;
+            link.IconLocation = InstalledExe + ",0";
             link.Save();
+            if (migrate) File.Delete(legacy);
             return $"{label} shortcut created.";
         }
         catch (Exception e) { return $"{label} shortcut could not be created: {e.Message}"; }
@@ -127,12 +136,12 @@ internal sealed class SetupWindow : Window
             using Stream zip = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource) ?? throw new IOException("Installer payload missing. Use the all-in-one setup EXE.");
             SetupFiles.Extract(zip, path);
             // Reuse this self-contained EXE as the installed app; avoid bundling two runtimes.
-            File.Copy(Environment.ProcessPath ?? throw new IOException("Could not locate setup executable."), Path.Combine(path, "HWAutoClick.exe"));
+            File.Copy(Environment.ProcessPath ?? throw new IOException("Could not locate setup executable."), Path.Combine(path, "HWAC.exe"));
             BoardProgramming.VerifyPackage(path); return path;
         }
         catch { Directory.Delete(path, true); throw; }
     });
-    internal static bool ApplicationRunning() => Process.GetProcessesByName("HWAutoClick").Any(p =>
+    internal static bool ApplicationRunning() => new[] { "HWAC", "HWAutoClick" }.SelectMany(Process.GetProcessesByName).Any(p =>
     {
         using (p) return p.Id != Environment.ProcessId;
     });

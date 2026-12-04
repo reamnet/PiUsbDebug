@@ -21,6 +21,8 @@ Standard CRC test: ASCII `123456789` → `F4`. Default left click: `A5 43 05 00 
 | `Q` | high 16 ID bits | Commit ID within 2 seconds of P, then identify; ID cannot be 0 or FFFFFFFF |
 | `X` | 0 | Cancel click queue, release all, arm if paired |
 | `K` | 0 | Heartbeat; cannot rearm an expired lease |
+| `Y` (firmware 1.3.0+) | 0 | Read stored LED settings |
+| `L` (firmware 1.3.0+) | Packed LED configuration | Save settings on a paired board and acknowledge the saved value |
 | `C` | 1–1000 ms, or 0 for firmware default | Enqueue one left click |
 | `R` | same | Enqueue one right click |
 | `M` | same | Enqueue one middle click |
@@ -30,7 +32,9 @@ Standard CRC test: ASCII `123456789` → `F4`. Default left click: `A5 43 05 00 
 | `D` | 1=left, 2=right, 4=middle | Hold a button; duplicate down is idempotent |
 | `U` | 1=left, 2=right, 4=middle | Release a manual hold |
 
-Only `?`, `P`, `Q`, `K`, `X` are processed before pairing/arming as applicable. Only single-button masks are accepted for D/U; X releases all. Pairing writes a magic marker last plus ID/complement, so a partially written identity fails validation on boot. It is an accidental-selection guard, not an authenticated protocol.
+Discovery and pairing use `?`, `P`, and `Q`. `K` renews the lease, `X` releases all and arms a paired board, and `Y` reads the LEDs. `L` requires pairing. D and U accept a single-button mask. Pairing writes the ID/complement and then the magic marker, so a partially written identity fails validation on boot.
+
+`Y` and a successful `L` return `LED|<decimal packed value>` terminated by CRLF. Bits 0–1 select Basic (0), Silent (1), or Custom (2). Bits 2–4 select the RX rule and bits 5–7 select the TX rule. Rules are Off (0), USB activity (1), Controller connected (2), Board armed (3), Output activity (4), On (5), and Blink (6). Bits 8–15 specify the output pulse in milliseconds (20–250). Firmware stores the value and its complement starting at EEPROM address 16. The pairing record occupies the first 12 bytes. The identity reply stays in the v1 format.
 
 Identity response is bounded ASCII terminated by CRLF:
 

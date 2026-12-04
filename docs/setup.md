@@ -1,13 +1,15 @@
-# All-in-one Windows setup and board programmer
+# HWAC Windows setup and board programmer
 
-Run **HWAutoClick-Setup.exe** from `downloads/`. It includes the app, .NET runtime, firmware 1.2.1, AVRDUDE 8.3, guides, and corresponding firmware/programmer sources. Installation and programming work offline. No Arduino IDE, separate .NET installation, administrator access, or security-setting changes are required. The EXE is unsigned.
+Run **HWAC-Setup.exe** from `downloads/`. It includes the app, .NET runtime, firmware 1.3.0, AVRDUDE 8.3, guides, and corresponding firmware/programmer sources. Installation and programming work offline. No Arduino IDE, separate .NET installation, administrator access, or security-setting changes are required. The EXE is unsigned.
 
 ## Install or update
 
 1. Exit any running HWAutoClick instance using **Exit application** or tray **Exit**.
-2. Run **HWAutoClick-Setup.exe**. Select **Create a desktop shortcut** if desired, then click **Install / update HWAutoClick**.
+2. Run **HWAC-Setup.exe**. Select **Create a desktop shortcut** if desired, then click **Install / update HWAC**.
 3. Setup installs into `%LOCALAPPDATA%\Programs\HWAutoClick` and creates a Start menu shortcut. Settings in `%APPDATA%\HWAutoClick` are retained. Prior application files, including local additions, are preserved in a sibling `HWAutoClick.previous-...` backup when upgrading.
-4. Click **Launch installed HWAutoClick**, or use the Start menu or optional desktop shortcut. The installed EXE runs the controller; its `--setup` argument opens setup again. Startup remains opt-in in Settings. The existing `uninstall.ps1` removes startup and Start menu entries and a desktop shortcut pointing to that installation; follow its output to remove application files if desired. Settings and board firmware are retained.
+4. Click **Launch installed app**, or use the Start menu or optional desktop shortcut. The installed EXE runs the controller; its `--setup` argument opens setup again. Startup remains opt-in in Settings. The existing `uninstall.ps1` removes startup and Start menu entries and a desktop shortcut pointing to that installation; follow its output to remove application files if desired. Settings and board firmware are retained.
+
+HWAC upgrades use the existing installation and settings folders. Setup renames shortcuts that target the previous installed app and updates its Windows startup entry if it was enabled.
 
 Installing does not upload firmware or enable mappings. An existing configuration retains its saved enable state, so review it before use.
 
@@ -34,7 +36,7 @@ Canceling the wait is available before writing starts. During writing and verifi
 
 ## Test after upload or reconnect
 
-Confirm firmware 1.2.1 when using the current bundle. Device Manager should show the board's CDC COM interface and HID mouse/keyboard collections. Set a 20 ms click duration, enable the row and **Enable mappings**, Apply, move the pointer over a harmless visible button, and trigger the binding. Avoid leaving the cursor over the Test button itself, which can cause generated clicks to press it again. See [testing.md](testing.md) for acceptance.
+Confirm firmware 1.3.0 when using the current bundle. Device Manager should show the board's CDC COM interface and HID mouse/keyboard collections. Set a 20 ms click duration, enable the row and **Enable mappings**, Apply, move the pointer over a harmless visible button, and trigger the binding. Avoid leaving the cursor over the Test button itself, which can cause generated clicks to press it again. See [testing.md](testing.md) for acceptance.
 
 **Board clicks** counts firmware outputs started, not clicks received by Windows. If the counter increases without real clicks, exit, unplug/replug, wait for enumeration, reopen, Refresh, and explicitly reconnect. Check whether the board's additional HID mouse appears without an error. A full Windows restart resolved this symptom on the user's PC; that is consistent with stale USB/HID state, but the exact cause was not established. Software F24 needs no board; board F24 requires 1.2.0.
 
@@ -50,7 +52,7 @@ python3 scripts/package.py --dotnet /path/to/dotnet \
   --avr-tool-bin /path/to/avr/bin --avr-core /path/to/ArduinoCore-avr-1.8.6 \
   --variant /path/to/SparkFun113/avr/variants/promicro --mouse /path/to/Mouse-1.0.1 \
   --programmer /path/to/programmer
-python3 scripts/package-setup.py --dotnet /path/to/dotnet --package artifacts/HWAutoClick-win-x64.zip
+python3 scripts/package-setup.py --dotnet /path/to/dotnet --package artifacts/HWAC-win-x64.zip
 python3 scripts/package-source.py
 ```
 

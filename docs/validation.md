@@ -1,5 +1,9 @@
 # Validation report
 
+## HWAC macros, CPS test, and branding
+
+The Windows solution builds with zero warnings and errors. The 256 managed checks cover HID-triggered macro persistence, per-step delays, one-shot and held-repeat playback, preview cancellation, CPS measurement, and LED protocol encoding. The 64 firmware simulations include LED modes, output-pulse timing, and EEPROM persistence. Live Windows input, shortcut migration, and the physical LED indicators require hardware acceptance.
+
 ## Keyboard, mouse button, and wheel recording
 
 The Windows solution builds with zero warnings and errors. The 242 managed checks cover primary mouse-button ownership, vertical and horizontal wheel input, saved bindings, optional keyboard logging, and filtering the mouse event that starts capture. The 58 firmware simulations passed. Live Windows input capture still needs a test with physical devices. [Acceptance steps](testing.md#logitech-input-capture-and-held-repeat-acceptance)

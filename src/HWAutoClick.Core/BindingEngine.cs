@@ -8,6 +8,15 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
     private readonly object gate = new();
     private readonly HashSet<int> downKeys = new();
     private readonly Dictionary<int, CancellationTokenSource> repeats = new();
+    private sealed record MacroRun(KeyboardMacro Macro, CancellationTokenSource Stop);
+    private readonly Dictionary<int, MacroRun> macros = new();
+    private const int PreviewTrigger = -1;
+    private long macroStarts, macroSteps, macroFailures;
+
+    public (int Active, long Started, long StepsSent, long Failed) MacroStatus
+    {
+        get { lock (gate) return (macros.Count, macroStarts, macroSteps, macroFailures); }
+    }
     private readonly Dictionary<byte, int> holdOwners = new();
     private readonly Dictionary<int, byte> heldKeys = new();
     private KeyBinding[] bindings = [];
@@ -32,6 +41,11 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
             {
                 if (!downKeys.Remove(key)) return;
                 if (repeats.Remove(key, out var cancel)) cancel.Cancel();
+                if (macros.TryGetValue(key, out var macro) && macro.Macro.Playback == MacroPlayback.RepeatWhileHeld)
+                {
+                    macros.Remove(key);
+                    macro.Stop.Cancel();
+                }
                 if (heldKeys.Remove(key, out byte mask) && holdOwners.TryGetValue(mask, out var count))
                 {
                     if (count > 1) holdOwners[mask] = count - 1;
@@ -44,6 +58,15 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
             if (b is null) return;
             if (timestamp == 0) timestamp = Stopwatch.GetTimestamp();
             if (b.Action == MouseAction.SoftwareF24) { keyboard?.TapF24(); return; }
+            if (b.Action == MouseAction.KeyboardMacro)
+            {
+                if (keyboard is null || macros.ContainsKey(key)) return;
+                var run = new MacroRun(b.Macro!, new CancellationTokenSource());
+                macros.Add(key, run);
+                macroStarts++;
+                _ = Task.Run(() => RunMacroAsync(key, run, keyboard));
+                return;
+            }
             if (b.Action == MouseAction.ReleaseAll) { StopLocked(); enabled = true; return; }
             if (HoldMask(b.Action) is byte held)
             {
@@ -62,6 +85,58 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
                 _ = RepeatAsync(key, op, b.MinIntervalMs, b.MaxIntervalMs, cancel, pending);
             }
             else sink.TrySend(new(op, duration, timestamp));
+        }
+    }
+
+    public Task<bool> PreviewMacroAsync(KeyboardMacro macro, CancellationToken cancellation)
+    {
+        macro.Validate(0);
+        KeyboardMacro preview = macro.Copy();
+        preview.Playback = MacroPlayback.OncePerPress;
+        lock (gate)
+        {
+            if (keyboard is null || cancellation.IsCancellationRequested || macros.ContainsKey(PreviewTrigger))
+                return Task.FromResult(false);
+            var run = new MacroRun(preview, CancellationTokenSource.CreateLinkedTokenSource(cancellation));
+            macros.Add(PreviewTrigger, run);
+            macroStarts++;
+            return Task.Run(() => RunMacroAsync(PreviewTrigger, run, keyboard));
+        }
+    }
+
+    private async Task<bool> RunMacroAsync(int trigger, MacroRun run, IKeyboardSink target)
+    {
+        var token = run.Stop.Token;
+        bool repeat = run.Macro.Playback == MacroPlayback.RepeatWhileHeld;
+        try
+        {
+            do
+            {
+                for (int index = 0; index < run.Macro.Steps.Count; index++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var step = run.Macro.Steps[index];
+                    if (!target.TapKey(step.Key))
+                    {
+                        lock (gate) macroFailures++;
+                        return false;
+                    }
+                    lock (gate) macroSteps++;
+                    if (step.DelayAfterMs > 0 && (repeat || index + 1 < run.Macro.Steps.Count))
+                        await delay.Wait(TimeSpan.FromMilliseconds(step.DelayAfterMs), token).ConfigureAwait(false);
+                }
+            } while (repeat);
+            return true;
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { return false; }
+        catch (Exception) { lock (gate) macroFailures++; return false; }
+        finally
+        {
+            lock (gate)
+            {
+                if (macros.TryGetValue(trigger, out var current) && ReferenceEquals(run, current)) macros.Remove(trigger);
+            }
+            run.Stop.Dispose();
         }
     }
     private async Task RepeatAsync(int key, byte op, double minimumMs, double maximumMs, CancellationTokenSource cancel, CancellationTokenSource pending)
@@ -102,6 +177,8 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
     private void StopLocked()
     {
         enabled = false;
+        foreach (var macro in macros.Values) macro.Stop.Cancel();
+        macros.Clear();
         ClearBoardOutput();
         sink.EmergencyStop();
     }

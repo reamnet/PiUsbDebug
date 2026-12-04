@@ -27,6 +27,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
     private readonly object settingsGate = new();
     private volatile SerialDevice[] devices = [];
     private DeviceIdentity? identity;
+    private BoardLedSettings? ledSettings;
     private string status = "Finding boards…";
     private string? activePort;
     private long lastReply, lastHeartbeat, lastQuery;
@@ -41,6 +42,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
         (d.LikelyBoard || d.Port == ActivePort) && path.Contains(d.UsbIdentity, StringComparison.OrdinalIgnoreCase));
     public SerialDevice[] Devices => devices;
     public DeviceIdentity? Identity => Volatile.Read(ref identity);
+    public BoardLedSettings? LedSettings => Volatile.Read(ref ledSettings);
     public string Status => Volatile.Read(ref status);
     public string? ActivePort => Volatile.Read(ref activePort);
     public SerialConnection(Diagnostics diagnostics)
@@ -78,6 +80,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
         if (!connected) { log.Drop(); return false; }
         if (command.Op == 'F' && Identity?.SupportsF24 != true)
         { log.Drop(); log.Write("F24 board output needs firmware 1.2.0 or newer. Use software F24 or update firmware."); return false; }
+        if (command.Op == 'L' && Identity?.SupportsLeds != true) return false;
         if (Interlocked.Increment(ref queued) > 128) { Interlocked.Decrement(ref queued); log.Drop(); EmergencyStop(); return false; }
         queue.Enqueue((command, epoch)); wake.Set(); return true;
     }
@@ -158,6 +161,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
         input = "";
         lastReply = lastHeartbeat = lastQuery = Stopwatch.GetTimestamp();
         connected = true;
+        if (armed.SupportsLeds) Write(Command.ReadLeds);
         SetStatus($"Connected: {port} · firmware {armed.Firmware} · board {armed.IdText}");
     }
 
@@ -178,6 +182,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
     {
         bool wasConnected = connected;
         connected = false;
+        Volatile.Write(ref ledSettings, null);
         Interlocked.Increment(ref generation);
         StopMotion();
         while (queue.TryDequeue(out _)) Interlocked.Decrement(ref queued);
@@ -232,6 +237,11 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
         while ((end = input.IndexOf('\n')) >= 0)
         {
             string line = input[..end]; input = input[(end + 1)..];
+            if (Identity?.SupportsLeds == true && BoardLedSettings.TryParse(line, out var leds))
+            {
+                Volatile.Write(ref ledSettings, leds);
+                continue;
+            }
             if (!Protocol.TryIdentity(line, out var found) || found is null) continue;
             if (found.Id != Identity?.Id)
             {
@@ -281,6 +291,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
                         if (Stopwatch.GetElapsedTime(lastQuery, now).TotalMilliseconds >= 1000)
                         {
                             Write(Command.Identify);
+                            if (LedSettings is null && Identity?.SupportsLeds == true) Write(Command.ReadLeds);
                             lastQuery = now;
                         }
                         for (int batch = 0; batch < 32 && queue.TryDequeue(out var item); batch++)

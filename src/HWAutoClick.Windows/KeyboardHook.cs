@@ -109,9 +109,10 @@ internal sealed class KeyboardHook : IDisposable
     }
     private void HandleInput(int key, bool down, long timestamp, int eventTime, bool ownOutput, bool isHid = false, bool freshPress = true)
     {
+        if (ownOutput) return;
         Volatile.Write(ref LastKey, key);
         if (down && key == 0x7B && (GetAsyncKeyState(0x11) & 0x8000) != 0 && (GetAsyncKeyState(0x12) & 0x8000) != 0) EmergencyStop();
-        else if (ownOutput || !Settings.IsSupportedTrigger(key)) return;
+        else if (!Settings.IsSupportedTrigger(key)) return;
         else if (recorder.IsActive)
         {
             // Track held keys while output is paused so enabling still requires a fresh press.

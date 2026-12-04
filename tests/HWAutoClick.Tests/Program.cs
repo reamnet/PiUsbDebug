@@ -202,6 +202,16 @@ nativeCalls.Clear();
 var blockedSoftware = new HWAutoClick.Windows.SoftwareKeyboard(new Diagnostics(), (count, inputs, size) => { nativeCalls.Add(inputs); return 0; });
 Check(!blockedSoftware.TapF24() && nativeCalls.Count == 1, "Blocked software input reports failure without claiming delivery");
 
+var ledConfig = new BoardLedSettings(BoardLedMode.Custom, BoardLedBehavior.OutputActivity, BoardLedBehavior.Connected, 80);
+var ledCommand = ledConfig.ToCommand();
+Check(ledCommand.Op == 'L' && ledCommand.Value == 0x5052 &&
+      BoardLedSettings.TryParse($"LED|{ledCommand.Value}\r", out var parsedLeds) && parsedLeds == ledConfig,
+      "Pro Micro LED configuration encodes to the shared wire format and parses its acknowledgement");
+Check(!BoardLedSettings.TryParse("LED|65535", out _) && !BoardLedSettings.TryParse("LED|0", out _) &&
+      !new DeviceIdentity("1.2.1", 1, 0, 0, 0, true).SupportsLeds &&
+      new DeviceIdentity("1.3.0", 1, 0, 0, 0, true).SupportsLeds,
+      "Invalid LED reports are ignored and older firmware keeps its original capability set");
+
 PullDownPresetTests.Run(Check);
 ProgrammingTests.Run(Check);
 MotionSmoothnessTests.Run(Check);
@@ -209,12 +219,14 @@ await RepeatInputTests.Run(Check);
 HidCaptureTests.Run(Check);
 LogitechG6Tests.Run(Check);
 await LogitechG6Tests.RunHeldRightRepeat(Check);
+await MacroTests.Run(Check);
 Console.WriteLine($"{passed} checks passed.");
 
 sealed class FakeKeyboard : IKeyboardSink
 {
  public int Taps;
  public bool TapF24() { Taps++; return true; }
+ public bool TapKey(int key) => true;
 }
 
 sealed class FakeSink : ICommandSink

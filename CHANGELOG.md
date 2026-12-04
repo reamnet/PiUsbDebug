@@ -1,5 +1,14 @@
 # Changelog
 
+## HWAC keyboard macros and CPS diagnostics
+
+- Record a keyboard, mouse, or supported Logitech HID trigger and build a sequence of keyboard taps with a delay after each step.
+- Play a sequence once per press or repeat it while its trigger is held. Releasing a held-repeat trigger, disabling mappings, applying a profile, or using the emergency stop cancels pending taps.
+- Measure Windows click delivery in the CPS test and copy diagnostic reports with board status, serial counters, and macro playback totals.
+- Preview a sequence once after a cancelable countdown. Switch profiles from the tray and enable mappings when ready.
+- Renamed the Windows app, installer and shortcuts to HWAC and applied the supplied mouse logo. Upgrades continue to use saved profiles and migrate installer-managed shortcuts and startup entries.
+- Firmware 1.3.0 adds persistent Basic, Silent, and Custom modes for the Pro Micro's RX/TX indicators.
+
 ## Keyboard, mouse button, and wheel recording
 
 - **Record trigger** in Mappings and Input monitor binds keyboard keys, all five standard mouse buttons, wheel directions, and recognized Logitech HID presses. Recording with no selected row creates a disabled binding.

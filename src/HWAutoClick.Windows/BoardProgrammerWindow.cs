@@ -31,7 +31,7 @@ internal sealed class BoardProgrammerWindow : Window
     {
         root = packageRoot;
         SetResourceReference(StyleProperty, typeof(Window));
-        Title = "HWAutoClick · Firmware upgrade";
+        Title = "HWAC · Firmware upgrade";
         SizeToContent = SizeToContent.Height;
         Width = 730; MinWidth = 560; MaxHeight = SystemParameters.WorkArea.Height;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;

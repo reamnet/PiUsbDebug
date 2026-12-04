@@ -12,8 +12,8 @@ jobs:
         shell: pwsh
       - uses: actions/upload-artifact@v4
         with:
-          name: HWAutoClick-win-x64
-          path: artifacts/HWAutoClick-win-x64.zip
+          name: HWAC-win-x64
+          path: artifacts/HWAC-win-x64.zip
   firmware:
     runs-on: ubuntu-latest
     steps:

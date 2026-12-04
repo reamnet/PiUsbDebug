@@ -13,6 +13,7 @@
         <SolidColorBrush x:Key="Warning" Color="#FFD59D"/>
 
         <Style TargetType="Window">
+            <Setter Property="Icon" Value="pack://application:,,,/Assets/HWAC.ico"/>
             <Setter Property="Background" Value="{StaticResource Canvas}"/>
             <Setter Property="Foreground" Value="{StaticResource Text}"/>
             <Setter Property="FontFamily" Value="Segoe UI"/>

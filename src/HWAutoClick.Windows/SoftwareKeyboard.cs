@@ -24,19 +24,29 @@ internal sealed class SoftwareKeyboard(Diagnostics log, SoftwareKeyboard.SendInp
 
     public bool TapF24()
     {
-        Input Make(uint flags) => new() { Type = 1, Data = new() { Keyboard = new() { Vk = 0x87, Flags = flags, Extra = InputTag } } };
+        if (!TapKey(0x87)) return false;
+        log.Write("Software F24 press/release sent.");
+        return true;
+    }
+
+    public bool TapKey(int key)
+    {
+        if (!KeyboardMacro.IsOutputKey(key)) return false;
+        uint extended = key is KeyboardMacro.NumpadEnter or 0xA3 or 0xA5 or >= 0x21 and <= 0x28 or
+            0x2C or 0x2D or 0x2E or 0x5B or 0x5C or 0x5D or 0x6F or 0x90 ? 1u : 0u;
+        ushort vk = (ushort)(key == KeyboardMacro.NumpadEnter ? 0x0D : key);
+        Input Make(uint flags) => new() { Type = 1, Data = new() { Keyboard = new() { Vk = vk, Flags = flags | extended, Extra = InputTag } } };
         // Submit down/up together: no held key or worker is left behind after a tap.
         var inputs = new[] { Make(0), Make(2) };
         uint sent = sendInputs(2, inputs, Marshal.SizeOf<Input>());
         if (sent != 2)
         {
             int error = Marshal.GetLastWin32Error();
-            // A partially accepted pair must not leave F24 down.
+            // A partially accepted pair must not leave the key down.
             if (sent == 1) sendInputs(1, [Make(2)], Marshal.SizeOf<Input>());
-            log.Write($"Software F24 was not fully delivered (Win32 {error}). Windows may block input to an elevated application.");
+            log.Write($"Windows accepted {sent} of 2 keyboard events (Win32 {error}). Check the target application's elevation.");
             return false;
         }
-        log.Write("Software F24 press/release sent.");
         return true;
     }
     [DllImport("user32.dll", SetLastError = true)]

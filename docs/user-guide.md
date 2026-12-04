@@ -13,7 +13,7 @@ The EXE is self-contained and unsigned. No Windows security protections need to 
 
 Use [the all-in-one setup](setup.md) for a per-user installation with a Start menu shortcut and an optional desktop shortcut. **Board & F24** contains connection and firmware controls. **Settings** contains startup, reconnect, and diagnostics controls. **Apply & save** is available from any tab.
 
-1. Download `HWAutoClick-win-x64.zip` and extract the whole ZIP to a permanent folder. Run `HWAutoClick.exe` from that folder. Do not run inside the ZIP viewer.
+1. Download `HWAC-win-x64.zip` and extract the whole ZIP to a permanent folder. Run `HWAC.exe` from that folder. Do not run inside the ZIP viewer.
 2. Click **Firmware setup** or read the [upload guide](firmware-setup.md). Select your exact Pro Micro and COM port in Arduino IDE, then upload the supplied sketch. Firmware **1.1.0** is required for cursor movement.
 3. Close Serial Monitor and any other program using the COM port. Return to HWAutoClick and click **Refresh**.
 4. Choose the Pro Micro's COM port and click **Connect / pair selected**. Pairing stores an ID in the board's EEPROM; the app remembers it even if COM numbers change.
@@ -45,6 +45,32 @@ To map a G HUB button, assign it to emit your chosen keyboard trigger (End by de
 
 Use **Add binding** for additional keys. Each enabled binding in a profile needs a different trigger. F12 is reserved for emergency stop, and the pull-down toggle cannot also be an enabled click binding.
 
+## Create a keyboard macro
+
+1. In **Mappings**, select a row and click **Edit macro**. With no row selected, saving creates a disabled macro binding.
+2. Choose a trigger using the dropdown, **Record trigger**, or **Capture HID trigger** for supported Logitech reports such as native G6.
+3. Choose **Once per press** to finish a sequence after a single press. Holding the trigger leaves that sequence at one run. A new press starts another run after the current one finishes. Choose **Repeat while held** to loop the sequence and stop on release.
+4. Add keyboard keys in order and enter **Delay after (ms)** for each step. The final delay controls the pause before the next loop in held mode. Use **Move up** and **Move down** to reorder steps.
+5. Save the macro, turn the row on, enable mappings, and select **Apply & save**. HWAC sends Windows keyboard taps to the focused app. Disable mappings or press **Ctrl+Alt+F12** to stop playback.
+
+In the macro editor, **Preview once** starts a three-second countdown. Focus the target app during the countdown. Use **Cancel preview** or **Ctrl+Alt+F12** to stop. The tray menu lists **Profiles** and marks the active one. Switching profiles pauses mappings. Use **Enable** in the tray when ready.
+
+## Test click speed and copy diagnostics
+
+Open **Settings → CPS test**, choose a duration and button, and click **Start test**. The first matching press inside the test area starts the timer. Keep the pointer in the area and use your mouse or a board-backed clicking binding. HWAC reports total clicks, average CPS, and the peak number of clicks within one second. Use **Copy result** after the test.
+
+Open **Settings → Diagnostics → Copy report** to share connection and firmware status, serial writes and drops, board counters, Raw Input availability, and macro playback totals.
+
+## Configure the board LEDs
+
+With a Pro Micro connected and firmware **1.3.0** installed, open **Board & F24 → Board LEDs**.
+
+- **Basic** uses both indicators for normal USB activity.
+- **Silent** switches off the programmable RX and TX indicators while the sketch is running.
+- **Custom** assigns each indicator separately. Choose Off, USB activity, Controller connected, Board armed, Output activity, Always on, or Slow blink. The output pulse duration applies to indicators set to Output activity.
+
+Select **Save to board**. The board acknowledges the settings and keeps them in EEPROM across power cycles. The Pro Micro's fixed power light and bootloader indicators are controlled separately.
+
 ## Inspect G6/G7 and hold to repeat
 
 Open **Mappings → Input monitor** to inspect standard mouse buttons, wheel events, keyboard events, and read-only Logitech vendor HID reports exposed by Windows. Opening it pauses mappings. **Record trigger** binds a keyboard key, mouse button, wheel direction, or recognized Logitech HID press. Use **Capture HID trigger** for the C547 G6 report if G HUB also sends a keystroke. Selecting a row updates that binding. Capturing with no row selected creates a disabled binding. For held keys or buttons, select **Auto-click Left/Right (while held)** and configure the delay range. For the wheel, select a single-press action. Enable mappings and save when ready. [Detailed input guide](mouse-input.md)
@@ -56,7 +82,7 @@ The **F24 key · G HUB macro helper** is built into the EXE. No AutoHotkey scrip
 1. Choose **Software (no board needed)** in the helper. This works with your existing firmware, including 1.1.0.
 2. In G HUB, create a **No Repeat** macro and get ready to record keystrokes.
 3. Click **Send F24 in 5 seconds**, switch to G HUB, and start recording. The app emits one F24 down/up pair when the countdown ends. Stop recording, retain the F24 press/release, save, and assign the macro to your mouse button.
-4. If G HUB does not record software input, deliberately upload the included **1.2.1** firmware using the firmware guide. Reconnect and confirm 1.2.1 in the app, then select **Board (firmware 1.2.0+)** and repeat. This emits F24 from the Pro Micro's USB keyboard report, alongside its existing mouse and serial functions. G HUB/Windows compatibility still needs to be checked on your PC.
+4. If G HUB does not record software input, deliberately upload the included **1.3.0** firmware using the firmware guide. Reconnect and confirm 1.3.0 in the app, then select **Board (firmware 1.2.0+)** and repeat. This emits F24 from the Pro Micro's USB keyboard report, alongside its existing mouse and serial functions. G HUB/Windows compatibility still needs to be checked on your PC.
 
 **Send F24 now** sends immediately; **Cancel** or emergency stop cancels a pending countdown. Apply, disable, profile changes, and disconnect also cancel it. Helper buttons work with mappings disabled, allowing macro recording without enabling normal mappings. Software mode needs no connected board; board mode never silently falls back to software. Merely closing to the tray keeps the helper running; use Cancel or Exit to stop it.
 

@@ -157,7 +157,7 @@ public static class BoardProgramming
     {
         var manifest = JsonSerializer.Deserialize<ProgrammingManifest>(File.ReadAllText(Path.Combine(root, "programmer", "manifest.json")), new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidDataException("Missing programmer manifest.");
-        if (manifest.FirmwareVersion is not ("1.2.0" or "1.2.1") || manifest.ToolHashes is null) throw new InvalidDataException("Unsupported firmware package.");
+        if (manifest.FirmwareVersion is not ("1.2.0" or "1.2.1" or "1.3.0") || manifest.ToolHashes is null) throw new InvalidDataException("Unsupported firmware package.");
         void Verify(string path, string? hash)
         {
             using var file = File.OpenRead(path);
@@ -208,7 +208,7 @@ public static class SetupFiles
                 string target = Path.Combine(stage, Path.GetRelativePath(source, file));
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!); File.Copy(file, target);
             }
-            if (!File.Exists(Path.Combine(stage, "HWAutoClick.exe"))) throw new InvalidDataException("Installer payload lacks HWAutoClick.exe.");
+            if (!File.Exists(Path.Combine(stage, "HWAC.exe"))) throw new InvalidDataException("Installer payload lacks HWAC.exe.");
             if (Directory.Exists(destination))
             { backup = destination + ".previous-" + Guid.NewGuid().ToString("N"); Directory.Move(destination, backup); }
             try { Directory.Move(stage, destination); }

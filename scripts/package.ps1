@@ -18,6 +18,6 @@ if ((Test-Path artifacts/firmware/HWAutoClick.hex) -and (Test-Path artifacts/fir
     Copy-Item artifacts/firmware-dependencies $out -Recurse -Force
 } else { Write-Host 'Firmware source included; binary omitted unless matching firmware-dependencies are provided. See scripts/package.py.' }
 Get-ChildItem $out -Filter '*.pdb' | Remove-Item
-$zip = Join-Path (Get-Location) 'artifacts/HWAutoClick-win-x64.zip'
+$zip = Join-Path (Get-Location) 'artifacts/HWAC-win-x64.zip'
 Compress-Archive -Path "$out/*" -DestinationPath $zip -Force
 Get-FileHash $zip -Algorithm SHA256

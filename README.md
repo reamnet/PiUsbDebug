@@ -1,27 +1,27 @@
-# HWAutoClick
+# HWAC
 
-A Windows 10/11 x64 controller and Arduino Pro Micro firmware for **End → one USB HID mouse click**. A persistent USB CDC serial connection carries five-byte commands; the ATmega32U4 sends mouse reports and times button release. One USB cable supplies power, serial communication, and the HID mouse interface. No GPIO, soldering, AutoHotkey, Interception, or custom Windows input driver is used.
+A Windows 10/11 x64 controller for keyboard macros, mouse bindings, and Pro Micro USB output. Use keyboard keys, mouse buttons, or supported Logitech HID input to trigger actions. A persistent USB CDC serial connection carries five-byte commands; the ATmega32U4 sends mouse reports and times button release. One USB cable supplies power, serial communication, and the HID mouse interface. No GPIO, soldering, AutoHotkey, Interception, or custom Windows input driver is used.
 
 This board is a separate USB mouse alongside your existing mouse. It uses the board package's normal USB identity; it does not impersonate Logitech hardware. Compatibility depends on Windows and the receiving application. This project does not bypass application security or anti-cheat protections.
 
 ## Download and documentation
 
-- [All-in-one Windows setup + board programmer](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAutoClick-Setup.exe) · [Setup and fresh-board guide](docs/setup.md)
-- [Download the Windows x64 package](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAutoClick-win-x64.zip)
-- [Download source only](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAutoClick-source.zip)
+- [All-in-one Windows setup + board programmer](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAC-Setup.exe) · [Setup and fresh-board guide](docs/setup.md)
+- [Download the Windows x64 package](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAC-win-x64.zip)
+- [Download source only](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAC-source.zip)
 - [Checksums and package details](https://github.com/reamnet/HWAutoClick/blob/main/downloads/README.md)
 - [Step-by-step user guide](docs/user-guide.md)
 - [Firmware upload guide](docs/firmware-setup.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Build validation and limitations](docs/validation.md) · [Changelog](CHANGELOG.md)
 
-Downloads are stored in the repository's `downloads/` directory. Firmware **1.2.1** is included and fixes long-idle click timing. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. The setup EXE offers an optional desktop shortcut. The EXE includes the settings GUI and F24 recording helper; no separate launcher configuration is required.
+Downloads are stored in the repository's `downloads/` directory. Firmware **1.3.0** is included and adds persistent RX/TX LED control. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. The setup EXE offers an optional desktop shortcut. The EXE includes the settings GUI and F24 recording helper; no separate launcher configuration is required.
 
 ## First use
 
-For guided installation and firmware upload without Arduino IDE, use **HWAutoClick-Setup.exe** and the [setup guide](docs/setup.md). It supports a 5V/16MHz ATmega32U4 Pro Micro with a factory Caterina bootloader; uploading requires explicit board selection and a click on Flash. The portable/Arduino IDE procedure below remains available.
+For guided installation and firmware upload without Arduino IDE, use **HWAC-Setup.exe** and the [setup guide](docs/setup.md). It supports a 5V/16MHz ATmega32U4 Pro Micro with a factory Caterina bootloader; uploading requires explicit board selection and a click on Flash. The portable/Arduino IDE procedure below remains available.
 
 1. Use a **5V/16MHz ATmega32U4 Pro Micro** with a USB **data** cable. Uno, Nano/ATmega328P, and 3.3V/8MHz boards are different targets.
-2. Extract `HWAutoClick-win-x64.zip`. Launch `HWAutoClick.exe`; the .NET runtime is included. Optionally run the supplied `install.ps1` for a per-user Start menu installation. Administrator access is not needed.
+2. Extract `HWAC-win-x64.zip`. Launch `HWAC.exe`; the .NET runtime is included. Optionally run the supplied `install.ps1` for a per-user Start menu installation. Administrator access is not needed.
 3. Follow [Firmware setup](docs/firmware-setup.md) to upload `firmware/HWAutoClick/HWAutoClick.ino` using Arduino IDE. Uploading is always a deliberate action to a selected board.
 4. Close Arduino Serial Monitor. In HWAutoClick, Refresh, select the board's COM port, and **Connect / pair selected**. This assigns a random board ID in EEPROM. The app remembers it across COM-port changes and reboots.
 5. Leave click duration at **5 ms**, enable mappings, and press **Apply & save**. The default profile maps End to one left click; holding End does not repeat it.
@@ -86,7 +86,7 @@ dotnet run --project tests/HWAutoClick.Tests -c Release
 ./scripts/package.ps1
 ```
 
-`package.ps1` builds/tests and publishes an untrimmed, self-contained Windows x64 executable, then copies firmware source, docs, sample settings, and installation scripts into `artifacts/HWAutoClick-win-x64.zip`. Firmware binaries require matching dependency sources in `artifacts/firmware-dependencies`. The tested cross-platform `scripts/package.py` builds and bundles both when given all four AVR paths (see validation report). The executable is unsigned: SmartScreen may show an unknown-publisher warning. No signing identity is supplied or fabricated.
+`package.ps1` builds/tests and publishes an untrimmed, self-contained Windows x64 executable, then copies firmware source, docs, sample settings, and installation scripts into `artifacts/HWAC-win-x64.zip`. Firmware binaries require matching dependency sources in `artifacts/firmware-dependencies`. The tested cross-platform `scripts/package.py` builds and bundles both when given all four AVR paths (see validation report). The executable is unsigned: SmartScreen may show an unknown-publisher warning. No signing identity is supplied or fabricated.
 
 On Linux/macOS, run `./scripts/test-firmware.sh` for the actual sketch with simulated Mouse/Serial/EEPROM. An offline AVR build is also available with `scripts/build-firmware-local.py --help`; it requires installed trusted toolchain/core/library paths and uses SparkFun's Pro Micro variant and normal VID/PID. No build script flashes a board automatically.
 

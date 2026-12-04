@@ -1,0 +1,39 @@
+<Window x:Class="HWAutoClick.Windows.BoardLedWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:ClassModifier="internal" Title="HWAC · Board LEDs" Width="555" SizeToContent="Height"
+        ResizeMode="NoResize" WindowStartupLocation="CenterOwner" Style="{StaticResource {x:Type Window}}">
+    <StackPanel Margin="24">
+        <TextBlock Text="Board LEDs" Style="{StaticResource SectionTitle}"/>
+        <TextBlock Style="{StaticResource SupportingText}" Text="Configure the Pro Micro’s RX and TX indicators with mappings paused. The fixed power light is controlled by the board hardware."/>
+        <Border Style="{StaticResource Card}" Margin="0,12,0,12">
+            <StackPanel>
+                <Label Content="_Mode" Target="{Binding ElementName=Mode}" Foreground="{StaticResource Text}"/>
+                <ComboBox x:Name="Mode" SelectedValuePath="Value" DisplayMemberPath="Name" SelectionChanged="ModeChanged" Width="280" HorizontalAlignment="Left"/>
+                <TextBlock x:Name="ModeHelp" Style="{StaticResource SupportingText}"/>
+                <Grid x:Name="CustomControls" Margin="0,10,0,0">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <Label Content="_RX indicator" Target="{Binding ElementName=Rx}" Foreground="{StaticResource Text}" VerticalAlignment="Center"/>
+                    <ComboBox Grid.Column="1" x:Name="Rx" SelectedValuePath="Value" DisplayMemberPath="Name"/>
+                    <Label Grid.Row="1" Content="_TX indicator" Target="{Binding ElementName=Tx}" Foreground="{StaticResource Text}" VerticalAlignment="Center"/>
+                    <ComboBox Grid.Row="1" Grid.Column="1" x:Name="Tx" SelectedValuePath="Value" DisplayMemberPath="Name"/>
+                    <Label Grid.Row="2" Content="Output pulse (_ms)" Target="{Binding ElementName=Pulse}" Foreground="{StaticResource Text}" VerticalAlignment="Center"/>
+                    <TextBox Grid.Row="2" Grid.Column="1" x:Name="Pulse" Width="82" HorizontalAlignment="Left" ToolTip="20–250 milliseconds"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+        <WrapPanel>
+            <Button x:Name="ApplyButton" Content="Save to board" Style="{StaticResource PrimaryButton}" Click="ApplyClick"/>
+            <Button Content="Close" IsCancel="True"/>
+        </WrapPanel>
+        <TextBlock x:Name="Status" Style="{StaticResource SupportingText}" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
+</Window>

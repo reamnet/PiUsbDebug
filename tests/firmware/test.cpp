@@ -13,7 +13,7 @@ void send(uint8_t op, uint16_t value = 0, bool corrupt = false) {
 void advance(uint32_t us) { fakeUs += us; loop(); }
 int main() {
  setup(); check(Mouse.buttons == 0 && boardId == 0 && !armed, "Safe unpaired startup");
- send('?'); check(Serial.output.find("HWAC/1|1.2.1|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
+ send('?'); check(Serial.output.find("HWAC/1|1.3.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
  Serial.input.push_back('C'); loop(); check(Mouse.events.empty(), "Unframed noise never clicks");
  send('P', 0x5678); send('Q', 0x1234); check(boardId == 0x12345678 && !armed, "Explicit pairing persists identity without arming");
  send('C', 5); check(Mouse.events.empty(), "Unarmed clicks rejected");
@@ -102,6 +102,35 @@ int main() {
  advance(1000);
  check(HID().f24Down() && count == 0, "The report gap expires across micros rollover");
  send('X');
+
+ using Hwac::LedDrive;
+ constexpr uint16_t silent = Hwac::BoardLeds::Default | 1;
+ constexpr uint16_t custom = (80u << 8) | (4u << 2) | (2u << 5) | 2u;
+ send('L', silent);
+ auto quiet = leds.update(millis(), true, true);
+ check(quiet.rx == LedDrive::Off && quiet.tx == LedDrive::Off, "Silent mode disables both programmable indicators");
+ setup();
+ send('Y');
+ check(leds.value() == silent && boardId == 0x12345678 && Serial.output.find("LED|" + std::to_string(silent)) != std::string::npos,
+  "LED configuration persists across reset without changing the pairing ID");
+ send('L', 0xFFFF);
+ check(leds.value() == silent, "Invalid LED settings leave the saved mode intact");
+ send('L', custom);
+ send('X');
+ advance(1000);
+ send('C', 5);
+ auto pulse = leds.update(millis(), true, armed);
+ advance(82000);
+ auto expired = leds.update(millis(), true, armed);
+ check(pulse.rx == LedDrive::On && pulse.tx == LedDrive::On && expired.rx == LedDrive::Off && expired.tx == LedDrive::On,
+  "Custom RX output pulse expires independently of the TX connection indicator");
+ Serial.open = false; loop();
+ auto disconnected = leds.update(millis(), false, false);
+ check(disconnected.tx == LedDrive::Off, "Connected indicator turns off when the serial link closes");
+ Serial.open = true;
+ send('L', Hwac::BoardLeds::Default);
+ auto basic = leds.update(millis(), true, false);
+ check(basic.rx == LedDrive::UsbActivity && basic.tx == LedDrive::UsbActivity, "Basic mode returns both indicators to USB activity");
 
  Hwac::Parser p; uint8_t op = 0; uint16_t value = 0;
  uint8_t f[] = {0xA5, 'C', 5, 0, 0xCB};

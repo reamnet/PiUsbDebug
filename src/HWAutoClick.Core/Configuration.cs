@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 using System.ComponentModel;
 
 namespace HWAutoClick.Core;
-public enum MouseAction { LeftClick, RightClick, MiddleClick, HoldLeft, HoldRight, HoldMiddle, ReleaseAll, RepeatLeft, RepeatRight, SoftwareF24, BoardF24 }
+public enum MouseAction { LeftClick, RightClick, MiddleClick, HoldLeft, HoldRight, HoldMiddle, ReleaseAll, RepeatLeft, RepeatRight, SoftwareF24, BoardF24, KeyboardMacro }
 public sealed class KeyBinding : INotifyPropertyChanged
 {
     public int Trigger
@@ -18,6 +18,8 @@ public sealed class KeyBinding : INotifyPropertyChanged
     }
     private int trigger = 0x23;
     public MouseAction Action { get; set; } = MouseAction.LeftClick;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public KeyboardMacro? Macro { get; set; }
     public bool Enabled { get; set; } = true;
     public int Cps { get; set; } = 10;
     public int JitterMs { get; set; }
@@ -41,7 +43,13 @@ public sealed class KeyBinding : INotifyPropertyChanged
         foreach (string name in new[] { nameof(MinIntervalMs), nameof(MaxIntervalMs), nameof(RepeatCps), nameof(RepeatJitterMs) })
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
-    public KeyBinding Copy() { var copy = (KeyBinding)MemberwiseClone(); copy.PropertyChanged = null; return copy; }
+    public KeyBinding Copy()
+    {
+        var copy = (KeyBinding)MemberwiseClone();
+        copy.PropertyChanged = null;
+        copy.Macro = Action == MouseAction.KeyboardMacro ? Macro?.Copy() : null;
+        return copy;
+    }
 }
 public sealed class Profile
 {
@@ -134,6 +142,9 @@ public sealed class Settings
                 if (b.Enabled && MouseButtonTriggers.IsWheelTrigger(b.Trigger) &&
                     b.Action is MouseAction.HoldLeft or MouseAction.HoldRight or MouseAction.HoldMiddle or MouseAction.RepeatLeft or MouseAction.RepeatRight)
                     throw new InvalidDataException("Use a single-press action for a mouse wheel trigger.");
+                if (b.Action == MouseAction.KeyboardMacro && b.Macro is null)
+                    throw new InvalidDataException("Open Edit macro and add a keyboard sequence.");
+                b.Macro?.Validate(b.Action == MouseAction.KeyboardMacro ? b.Trigger : 0);
             }
             if (p.Bindings.Where(b => b.Enabled).GroupBy(b => b.Trigger).Any(g => g.Count() > 1))
                 throw new InvalidDataException("Enabled bindings must have different trigger keys.");
@@ -148,6 +159,7 @@ public sealed class Settings
 }
 public static class ConfigStore
 {
+    private const int MaximumConfigBytes = 1048576;
     public static readonly JsonSerializerOptions Options = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase, WriteIndented = true,
@@ -155,7 +167,7 @@ public static class ConfigStore
     };
     public static Settings Load(string path)
     {
-        if (new FileInfo(path).Length > 1048576) throw new InvalidDataException("Configuration exceeds 1 MB.");
+        if (new FileInfo(path).Length > MaximumConfigBytes) throw new InvalidDataException("Configuration exceeds 1 MB.");
         var text = File.ReadAllText(path);
         var s = JsonSerializer.Deserialize<Settings>(text, Options) ?? throw new InvalidDataException("Configuration is empty.");
         using var document = JsonDocument.Parse(text);
@@ -173,9 +185,11 @@ public static class ConfigStore
     public static void Save(string path, Settings settings)
     {
         settings.Validate();
+        byte[] json = JsonSerializer.SerializeToUtf8Bytes(settings, Options);
+        if (json.Length > MaximumConfigBytes) throw new InvalidDataException("Configuration exceeds 1 MB. Reduce the number of macro steps or profiles.");
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(settings, Options));
+        File.WriteAllBytes(temp, json);
         File.Move(temp, path, true);
     }
 }

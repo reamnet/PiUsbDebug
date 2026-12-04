@@ -5,7 +5,7 @@ import pathlib
 import zipfile
 
 root = pathlib.Path(__file__).resolve().parents[1]
-out = root / 'artifacts/HWAutoClick-source.zip'
+out = root / 'artifacts/HWAC-source.zip'
 out.parent.mkdir(exist_ok=True)
 excluded = {'.git', 'artifacts', 'downloads', 'bin', 'obj', '.vs', '__pycache__'}
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:

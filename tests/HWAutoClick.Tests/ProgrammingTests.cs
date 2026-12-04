@@ -108,7 +108,7 @@ static class ProgrammingTests
         try
         {
             var source = Path.Combine(dir, "source"); Directory.CreateDirectory(source);
-            File.WriteAllText(Path.Combine(source, "HWAutoClick.exe"), "new app");
+            File.WriteAllText(Path.Combine(source, "HWAC.exe"), "new app");
             var tools = Path.Combine(source, "programmer"); Directory.CreateDirectory(tools);
             File.WriteAllText(Path.Combine(source, "HWAutoClick.hex"), hex);
             File.WriteAllText(Path.Combine(tools, "avrdude.exe"), "tool");
@@ -125,10 +125,10 @@ static class ProgrammingTests
             File.WriteAllText(Path.Combine(destination, "HWAutoClick.exe"), "old app");
             File.WriteAllText(Path.Combine(destination, "user-note.txt"), "keep me");
             string? backup = SetupFiles.Install(source, destination);
-            check(File.ReadAllText(Path.Combine(destination, "HWAutoClick.exe")) == "new app" && backup is not null && File.ReadAllText(Path.Combine(backup, "user-note.txt")) == "keep me", "Software upgrade installs new files and preserves previous local files in a backup");
+            check(File.ReadAllText(Path.Combine(destination, "HWAC.exe")) == "new app" && backup is not null && File.ReadAllText(Path.Combine(backup, "user-note.txt")) == "keep me", "Software upgrade installs new files and preserves previous local files in a backup");
             string empty = Path.Combine(dir, "empty"); Directory.CreateDirectory(empty);
             Reject(() => SetupFiles.Install(empty, destination), "Incomplete installer payload does not replace installed app");
-            check(File.ReadAllText(Path.Combine(destination, "HWAutoClick.exe")) == "new app", "Failed staging leaves the previous installation intact");
+            check(File.ReadAllText(Path.Combine(destination, "HWAC.exe")) == "new app", "Failed staging leaves the previous installation intact");
             MemoryStream Archive(string name)
             {
                 var stream = new MemoryStream();

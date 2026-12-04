@@ -5,6 +5,7 @@ public readonly record struct Command(byte Op, ushort Value = 0, long KeyTimesta
     public static readonly Command ReleaseAll = new((byte)'X');
     public static readonly Command Identify = new((byte)'?');
     public static readonly Command Heartbeat = new((byte)'K');
+    public static readonly Command ReadLeds = new((byte)'Y');
 }
 
 public static class Protocol
@@ -45,10 +46,12 @@ public sealed record DeviceIdentity(string Firmware, uint Id, uint Clicks, uint 
     public string IdText => Id.ToString("X8");
     public bool SupportsMotion => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 1, 0);
     public bool SupportsF24 => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 2, 0);
+    public bool SupportsLeds => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 3, 0);
 }
 public interface IKeyboardSink
 {
     bool TapF24();
+    bool TapKey(int key);
 }
 public interface IMotionSink
 {

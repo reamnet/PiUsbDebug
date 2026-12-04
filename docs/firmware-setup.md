@@ -6,7 +6,7 @@ Use an **ATmega32U4, 5V, 16MHz** Pro Micro and a data-capable USB cable. This fi
 
 ## Updating for F24 or pull-down
 
-This release uses **firmware 1.2.1**, which fixes stale mouse/keyboard report timing after a long idle. Board F24 requires 1.2.0 or newer; software F24 in the app needs no firmware update. Existing 1.1.0 firmware still supports mouse clicks and movement, and 1.0.0 supports clicks. Use the same deliberate upload procedure below, then reconnect and confirm the GUI reports 1.2.1. Normal uploads preserve the paired EEPROM ID. Windows may enumerate an additional HID keyboard collection; no custom driver is required. Keep the new F24Keyboard.h alongside the sketch and Protocol.h.
+This release uses **firmware 1.3.0**, which adds persistent RX/TX LED settings and includes the long-idle timing fix. Board F24 requires 1.2.0 or newer; software F24 in the app needs no firmware update. Existing 1.1.0 firmware still supports mouse clicks and movement, and 1.0.0 supports clicks. Use the same deliberate upload procedure below, then reconnect and confirm the GUI reports 1.3.0. Normal uploads preserve the paired EEPROM ID. Windows may enumerate an additional HID keyboard collection; no custom driver is required. Keep BoardLeds.h, F24Keyboard.h, and Protocol.h alongside the sketch.
 
 ## Arduino IDE 2 procedure
 

@@ -2,10 +2,14 @@
 #include <EEPROM.h>
 #include "Protocol.h"
 #include "F24Keyboard.h"
+#include "BoardLeds.h"
 
 // Native USB CDC + HID; 5V/16MHz ATmega32U4 only. No GPIO or external wiring.
 namespace {
 F24Keyboard keyboard;
+Hwac::BoardLeds leds;
+const int LedEepromAddress = 16; // Leave the existing 12-byte pairing record at address zero.
+struct SavedLeds { uint16_t value; uint16_t inverse; };
 const uint8_t F24Key = 8; // Internal queue target; never accepted as a mouse-button mask.
 const uint32_t Magic = 0x48574131UL;
 struct Identity { uint32_t magic; uint32_t id; uint32_t inverse; };
@@ -37,13 +41,28 @@ void releaseAll() {
 }
 void identify() {
   char id[9]; snprintf(id, sizeof(id), "%08lX", (unsigned long)boardId);
-  Serial.print(F("HWAC/1|1.2.1|")); Serial.print(id); Serial.print('|');
+  Serial.print(F("HWAC/1|1.3.0|")); Serial.print(id); Serial.print('|');
   Serial.print(clicks); Serial.print('|'); Serial.print(errors + parser.errors); Serial.print('|'); Serial.print(overflow); Serial.print('|'); Serial.println(armed ? 1 : 0);
 }
+void reportLeds() {
+  Serial.print(F("LED|"));
+  Serial.println(leds.value());
+}
+
 bool buttonMask(uint16_t value) { return value == 1 || value == 2 || value == 4; }
 void command(uint8_t op, uint16_t value) {
   lastContact = millis();
   if (op == '?' && value == 0) { identify(); return; }
+  if (op == 'Y' && value == 0) { reportLeds(); return; }
+  if (op == 'L') {
+    if (!boardId || !Hwac::BoardLeds::valid(value)) { ++errors; return; }
+    if (value != leds.value()) {
+      const SavedLeds saved = {value, (uint16_t)~value};
+      EEPROM.put(LedEepromAddress, saved);
+      leds.configure(value);
+    }
+    reportLeds(); return;
+  }
   if (op == 'X' && value == 0) { releaseAll(); armed = boardId != 0; return; }
   if (op == 'K' && value == 0) return;
   if (!boardId && op == 'P') { pairLow = value; pairPending = true; pairAt = millis(); return; }
@@ -59,6 +78,7 @@ void command(uint8_t op, uint16_t value) {
   if (op == 'V') {
     int8_t x = (int8_t)(value & 0xFF), y = (int8_t)(value >> 8);
     if (x == -128 || y < 0) { ++errors; return; }
+    if (x || y) leds.signalOutput(millis());
     Mouse.move(x, y, 0); // A single relative report; no autonomous motion or deferred movement queue.
     return;
   }
@@ -66,7 +86,7 @@ void command(uint8_t op, uint16_t value) {
   if (op == 'D' && buttonMask(value)) {
     if (active & value) active = 0; // Transfer a timed press to manual ownership without an extra edge.
     if (!manual) manualSince = millis();
-    manual |= value; Mouse.press(value); return;
+    manual |= value; Mouse.press(value); leds.signalOutput(millis()); return;
   }
   if (op == 'U' && buttonMask(value)) {
     manual &= ~value;
@@ -98,6 +118,7 @@ void tick() {
       active = click.button;
       if (active == F24Key) keyboard.setPressed(true); else Mouse.press(active);
       ++clicks;
+      leds.signalOutput(millis());
       deadline = micros() + (uint32_t)click.duration * 1000;
     }
   }
@@ -110,10 +131,18 @@ void setup() {
   Serial.begin(115200); // Nominal CDC setting, not USB throughput control. Never wait for Serial.
   Mouse.begin(); releaseAll();
   Identity saved; EEPROM.get(0, saved);
+  SavedLeds light; EEPROM.get(LedEepromAddress, light);
+  leds.configure((uint16_t)(light.value ^ light.inverse) == UINT16_MAX && Hwac::BoardLeds::valid(light.value) ? light.value : Hwac::BoardLeds::Default);
+  leds.update(millis(), false, false);
   if (saved.magic == Magic && saved.id && saved.id != 0xFFFFFFFFUL && saved.inverse == ~saved.id) boardId = saved.id;
 }
 void loop() {
-  if (!USBDevice.configured() || !Serial) { if (armed || active || manual || count) releaseAll(); armed = false; return; }
+  if (!USBDevice.configured() || !Serial) {
+    if (armed || active || manual || count) releaseAll();
+    armed = false;
+    leds.update(millis(), false, false);
+    return;
+  }
   // Bounded parsing ensures a serial flood cannot starve release timers.
   for (uint8_t i = 0; i < 32 && Serial.available(); ++i) {
     uint8_t op; uint16_t value;
@@ -121,4 +150,5 @@ void loop() {
     tick();
   }
   tick();
+  leds.update(millis(), true, armed);
 }

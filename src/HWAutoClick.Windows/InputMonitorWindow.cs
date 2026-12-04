@@ -17,7 +17,7 @@ internal sealed class InputMonitorWindow : Window
     {
         this.monitor = monitor;
         SetResourceReference(StyleProperty, typeof(Window));
-        Title = "HWAutoClick · Raw Input / Logitech HID monitor"; Width = 1000; Height = 600; MinWidth = 650; MinHeight = 400;
+        Title = "HWAC · Raw Input / Logitech HID monitor"; Width = 1000; Height = 600; MinWidth = 650; MinHeight = 400;
         var panel = new DockPanel { Margin = new Thickness(20) };
         var help = new StackPanel(); DockPanel.SetDock(help, Dock.Top);
         help.Children.Add(new TextBlock { Text = "Hardware input monitor", FontSize = 22, FontWeight = FontWeights.SemiBold });
