@@ -74,14 +74,14 @@ internal sealed class BoardProgrammerWindow : Window
         });
         customization.Children.Add(usePort);
         usePort.HorizontalAlignment = HorizontalAlignment.Left;
-        controls.Children.Add(new Expander { Header = "Advanced port selection", Content = customization, Margin = new Thickness(0, 0, 0, 12) });
+        controls.Children.Add(new Expander { Foreground = (Brush)FindResource("Text"), Header = "Advanced port selection", Content = customization, Margin = new Thickness(0, 0, 0, 12) });
         panel.Children.Add(controls);
         status.SetResourceReference(ForegroundProperty, "Muted");
         AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
         panel.Children.Add(status);
         cancel.HorizontalAlignment = HorizontalAlignment.Left;
         panel.Children.Add(cancel);
-        details = new Expander { Header = "Programmer log", Content = output };
+        details = new Expander { Foreground = (Brush)FindResource("Text"), Header = "Programmer log", Content = output };
         panel.Children.Add(details);
         Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
@@ -128,6 +128,7 @@ internal sealed class BoardProgrammerWindow : Window
         catch (Exception e)
         {
             Log(e.GetBaseException().Message);
+            details.IsExpanded = true;
             SetStatus("Upload not confirmed. " + e.Message, false, "Warning");
         }
         finally
@@ -145,7 +146,7 @@ internal sealed class BoardProgrammerWindow : Window
         string? previous = (ports.SelectedItem as SerialDevice)?.Port;
         try
         {
-            var available = SerialDevices.Enumerate();
+            var available = SerialDevices.Enumerate(includeUsbLocation: true);
             ports.ItemsSource = available;
             ports.SelectedItem = available.FirstOrDefault(p => p.Port == previous);
             confirm.IsChecked = false;

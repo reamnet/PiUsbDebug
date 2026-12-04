@@ -13,10 +13,14 @@ internal static class BoardFlasher
     {
         string firmwareVersion = BoardProgramming.VerifyPackage(root);
         ProgrammingPort[] before = ReadPorts();
+        log("Before reset: " + DescribePorts(before));
         ProgrammingPort? current = before.FirstOrDefault(p => p.Port.Equals(selected?.Port, StringComparison.OrdinalIgnoreCase));
         if (BoardProgramming.IsUnsupportedProMicro(current?.UsbIdentity ?? selected?.UsbIdentity))
             throw new IOException("This port identifies a 3.3V/8MHz Pro Micro. The bundled firmware requires the 5V/16MHz model.");
 
+        if (selected?.UsbLocation is not null && current?.UsbLocation is not null &&
+            !string.Equals(selected.UsbLocation, current.UsbLocation, StringComparison.OrdinalIgnoreCase))
+            throw new IOException("The selected COM number has moved to another USB socket. Refresh ports and select the board again.");
         if (mode != UpgradeMode.WaitForReset && (current is null || !string.Equals(current.UsbIdentity, selected?.UsbIdentity, StringComparison.OrdinalIgnoreCase)))
             throw new IOException("The selected port disappeared or changed. Click Wait for double-reset to catch the next bootloader port.");
 
@@ -38,32 +42,22 @@ internal static class BoardFlasher
                 {
                     using var serial = new SerialPort(current.Port, 1200) { DtrEnable = true };
                     serial.Open();
+                    await Task.Delay(100, waitCancellation).ConfigureAwait(false);
                     serial.DtrEnable = false; // Trigger the application USB core's Caterina reset.
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+                catch (IOException e)
                 {
-                    throw new IOException($"Could not reset {current.Port}. Close other serial tools, or click Wait for double-reset.", e);
+                    // Windows may remove the application COM handle while the touch is completing.
+                    log($"1200-baud reset on {current.Port}: {e.Message}. Continuing to watch USB ports.");
+                }
+                catch (UnauthorizedAccessException e)
+                {
+                    throw new IOException($"Windows denied access to {current.Port}. Close any other app using the port and retry.", e);
                 }
             }
             else status("Double-tap the board’s reset now. The upgrader is watching for its bootloader.", true);
 
-            var elapsed = Stopwatch.StartNew();
-            bool selectedPortDisappeared = false;
-            string? found = null;
-            TimeSpan wait = TimeSpan.FromSeconds(automaticReset ? 15 : 30);
-            while (elapsed.Elapsed < wait)
-            {
-                waitCancellation.ThrowIfCancellationRequested();
-                var ports = ReadPorts();
-                selectedPortDisappeared |= current is not null && !ports.Any(p => p.Port.Equals(current.Port, StringComparison.OrdinalIgnoreCase));
-                found = BoardProgramming.FindBootloader(current, before, ports, manualReset: !automaticReset,
-                    selectedPortDisappeared: selectedPortDisappeared);
-                if (found is not null) break;
-                await Task.Delay(75, waitCancellation).ConfigureAwait(false);
-            }
-            port = found ?? throw new IOException(automaticReset
-                ? "The automatic reset did not expose a matching bootloader. Click Wait for double-reset and reset the board when prompted."
-                : "No supported bootloader appeared in 30 seconds. Check the USB data cable and repeat the double-reset. For a custom bootloader USB ID, use Advanced with its live bootloader COM port.");
+            port = await WaitForBootloader(current, before, automaticReset, waitCancellation, status, log).ConfigureAwait(false);
         }
 
         status($"Writing and verifying firmware {firmwareVersion} on {port}…", false);
@@ -104,6 +98,91 @@ internal static class BoardFlasher
         status($"Firmware {firmwareVersion} uploaded and verified. Wait for the application COM port before reconnecting.", false);
     }
 
+    private static async Task<string> WaitForBootloader(ProgrammingPort? selected, ProgrammingPort[] before, bool automaticReset,
+        CancellationToken cancellation, Action<string, bool> status, Action<string> log)
+    {
+        var elapsed = Stopwatch.StartNew();
+        bool disappeared = false;
+        bool prompted = !automaticReset;
+        string previous = DescribePorts(before);
+        bool changed = false;
+        ProgrammingPort? lastProbe = null;
+        int attempts = 0;
+        TimeSpan nextProbe = TimeSpan.Zero;
+        TimeSpan deadline = TimeSpan.FromSeconds(automaticReset ? 38 : 30);
+        while (elapsed.Elapsed < deadline)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            var ports = ReadPorts();
+            string snapshot = DescribePorts(ports);
+            if (snapshot != previous)
+            {
+                log($"+{elapsed.Elapsed.TotalSeconds:F1}s: {snapshot}");
+                previous = snapshot;
+                changed = true;
+            }
+
+            disappeared |= selected is not null && !ports.Any(p => p.Port.Equals(selected.Port, StringComparison.OrdinalIgnoreCase));
+            string? found = BoardProgramming.FindBootloader(selected, before, ports, manualReset: prompted,
+                selectedPortDisappeared: disappeared,
+                probeSelectedInPlace: automaticReset && !prompted && elapsed.ElapsedMilliseconds >= 500);
+            var candidate = ports.FirstOrDefault(p => p.Port == found);
+            if (candidate != lastProbe)
+            {
+                lastProbe = candidate;
+                attempts = 0;
+                nextProbe = TimeSpan.Zero;
+            }
+            if (candidate is not null)
+            {
+                string? expected = BoardProgramming.BootloaderIdentity(selected?.UsbIdentity);
+                bool expectedLoader = expected is null ? BoardProgramming.IsBootloader(candidate.UsbIdentity) :
+                    string.Equals(candidate.UsbIdentity, expected, StringComparison.OrdinalIgnoreCase);
+                if (expectedLoader) return candidate.Port;
+                if (attempts < 3 && elapsed.Elapsed >= nextProbe)
+                {
+                    attempts++;
+                    if (ProbeSignature(candidate.Port, log) && ReadPorts().Contains(candidate)) return candidate.Port;
+                    nextProbe = elapsed.Elapsed + TimeSpan.FromMilliseconds(450);
+                }
+            }
+            if (!prompted && elapsed.Elapsed >= TimeSpan.FromSeconds(8))
+            {
+                prompted = true;
+                status("Double-tap the board’s reset now. Watching for its bootloader for 30 more seconds…", true);
+                log("Automatic reset has not identified the bootloader. Waiting for a physical double-reset.");
+            }
+            await Task.Delay(75, cancellation).ConfigureAwait(false);
+        }
+        if (!changed)
+            throw new IOException("Windows showed no COM-port or USB identity change during the reset watch. Check Device Manager while double-tapping reset to see whether a bootloader or an unrecognized USB device appears.");
+        throw new IOException("USB ports changed, but a compatible bootloader could not be confirmed. The programmer log shows the ports and USB identities Windows reported.");
+    }
+
+    private static bool ProbeSignature(string port, Action<string> log)
+    {
+        // Read-only AVR109 's'. Leave the bootloader running for AVRDUDE's own signature check and verification.
+        try
+        {
+            using var serial = new SerialPort(port, 57600) { DtrEnable = true, ReadTimeout = 250, WriteTimeout = 250 };
+            serial.Open();
+            serial.DiscardInBuffer();
+            serial.Write("s");
+            byte[] reply = new byte[3];
+            for (int i = 0; i < reply.Length; i++) reply[i] = checked((byte)serial.ReadByte());
+            log($"{port} AVR109 signature bytes: {Convert.ToHexString(reply)}.");
+            return BoardProgramming.IsAtmega32U4BootSignature(reply);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or TimeoutException)
+        {
+            log($"{port} bootloader signature probe: {e.Message}");
+            return false;
+        }
+    }
+
+    private static string DescribePorts(ProgrammingPort[] ports) => ports.Length == 0 ? "No COM ports" :
+        string.Join(", ", ports.Select(p => $"{p.Port} [{p.UsbIdentity ?? "USB ID unavailable"}; {p.UsbLocation ?? "USB location unavailable"}]"));
+
     private static ProgrammingPort[] ReadPorts() =>
-        SerialDevices.Enumerate().Select(p => new ProgrammingPort(p.Port, p.UsbIdentity)).ToArray();
+        SerialDevices.Enumerate(includeUsbLocation: true).Select(p => new ProgrammingPort(p.Port, p.UsbIdentity, p.UsbLocation)).ToArray();
 }

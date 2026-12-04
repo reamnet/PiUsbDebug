@@ -44,6 +44,32 @@ static class ProgrammingTests
         catch (IOException) { ambiguous = true; }
         check(ambiguous, "Manual reset watch stops when two matching bootloaders appear");
 
+        const string socket = "PCIROOT(0)#PCI(1400)#USBROOT(0)#USB(3)#USB(2)";
+        var application = new ProgrammingPort("COM8", "VID_1B4F&PID_9206", socket);
+        var cloneLoader = new ProgrammingPort("COM11", "VID_2341&PID_0036", socket);
+        var otherSocket = cloneLoader with { UsbLocation = socket + "#USB(1)" };
+        check(BoardProgramming.PhysicalUsbLocation(socket + "#USBMI(0)\0") == socket &&
+            BoardProgramming.PhysicalUsbLocation(socket) == socket &&
+            BoardProgramming.PhysicalUsbLocation("PCIROOT(0)#PCI(1400)#USBROOT(0)") is null,
+            "Composite application and bootloader resolve to the physical USB socket, excluding hub-only paths");
+        check(BoardProgramming.FindBootloader(application, [application], [cloneLoader]) == "COM11",
+            "SparkFun sketch on COM8 can lead to a Leonardo factory bootloader at the same USB socket");
+        check(BoardProgramming.FindBootloader(application, [application], [otherSocket]) is null &&
+            BoardProgramming.FindBootloader(application, [application], [otherSocket with { UsbIdentity = boot.UsbIdentity }]) is null,
+            "Another physical socket cannot match even with the expected bootloader VID/PID");
+        check(BoardProgramming.FindBootloader(application, [application], [cloneLoader with { UsbIdentity = "VID_1234&PID_5678" }]) == "COM11" &&
+            BoardProgramming.FindBootloader(application, [application], [cloneLoader with { UsbIdentity = "VID_1B4F&PID_9203" }]) is null,
+            "An alternate USB ID can be probed at the same socket while a known 8 MHz board remains excluded");
+        check(BoardProgramming.FindBootloader(application, [application], [application]) is null &&
+            BoardProgramming.FindBootloader(application, [application], [application], selectedPortDisappeared: true) == "COM8",
+            "An unchanged application port is eligible for a signature probe only after re-enumeration");
+        check(BoardProgramming.FindBootloader(application, [application], [application], probeSelectedInPlace: true) == "COM8" &&
+            BoardProgramming.FindBootloader(application, [application], [application, cloneLoader], probeSelectedInPlace: true) == "COM11",
+            "After a software reset the selected COM can be probed in place while a new matching USB endpoint takes priority");
+        check(BoardProgramming.IsAtmega32U4BootSignature([0x87, 0x95, 0x1e]) &&
+            !BoardProgramming.IsAtmega32U4BootSignature([0x0f, 0x95, 0x1e]) &&
+            !BoardProgramming.IsAtmega32U4BootSignature([0x87, 0x95]),
+            "The read-only AVR109 probe requires the complete ATmega32U4 signature");
         const string transportFailure = "Error: unable to write: sorry no info avail\nError: butterfly_send(pgm, L, 1) failed";
         check(BoardProgramming.DescribeUploadFailure("COM8", 1, transportFailure).Contains("Wait for double-reset"),
             "The captured AVRDUDE transport error suggests watching for the bootloader before resetting");

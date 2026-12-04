@@ -1,5 +1,10 @@
 # Changelog
 
+## Bootloader discovery on clone boards
+
+- The upgrader follows a USB socket across application and bootloader COM changes. When a clone presents an unexpected identity, it checks the AVR109 ATmega32U4 signature before starting the upload.
+- If the software reset takes too long, the same attempt prompts for a physical double-reset. The programmer log records Windows port and USB identity changes and opens on failure.
+
 ## Guided firmware upgrade
 
 - The board upgrader waits for a double-reset before following a recognized Caterina bootloader, avoiding the race to refresh and select its temporary COM port.

@@ -1,5 +1,9 @@
 # Validation report
 
+## Clone bootloader discovery
+
+The managed suite includes a COM8 SparkFun application reappearing as a Leonardo bootloader at the same physical USB socket. Additional checks cover a different socket, reused COM numbers, the 8 MHz exclusion, and the read-only AVR109 signature. Windows USB timing and an actual upload on the reporting board require hardware acceptance.
+
 ## Guided firmware upgrade
 
 The Windows solution cross-builds with zero warnings and errors. The 214 managed checks cover guided bootloader selection, an existing unrelated COM port, COM-number reuse, ambiguous candidates, and the reported AVRDUDE error. All 58 firmware simulations pass. Firmware remains at 1.2.1. Windows USB re-enumeration timing and upload/read-back on a physical board still require native acceptance.

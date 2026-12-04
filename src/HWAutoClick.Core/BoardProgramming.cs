@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace HWAutoClick.Core;
 
-public sealed record ProgrammingPort(string Port, string? UsbIdentity);
+public sealed record ProgrammingPort(string Port, string? UsbIdentity, string? UsbLocation = null);
 public static class BoardProgramming
 {
     public const int ApplicationFlashSize = 28672; // 32 KB minus Caterina's 4 KB bootloader.
@@ -24,22 +24,56 @@ public static class BoardProgramming
         "VID_1B4F&PID_9203" or "VID_1B4F&PID_9204";
 
     public static string? FindBootloader(ProgrammingPort? selected, IReadOnlyCollection<ProgrammingPort> before,
-        IReadOnlyCollection<ProgrammingPort> now, bool manualReset = false, bool selectedPortDisappeared = false)
+        IReadOnlyCollection<ProgrammingPort> now, bool manualReset = false, bool selectedPortDisappeared = false, bool probeSelectedInPlace = false)
     {
         string? expected = BootloaderIdentity(selected?.UsbIdentity);
         if (expected is null && !manualReset) return null;
         // An unknown application port must leave or become a recognized bootloader before we follow a new port.
-        if (expected is null && selected is not null && now.Any(p => Same(p.Port, selected.Port) && Same(p.UsbIdentity, selected.UsbIdentity)))
-            return null;
-        var matches = now.Where(candidate =>
-            (expected is null ? IsBootloader(candidate.UsbIdentity) : Same(candidate.UsbIdentity, expected)) &&
-            (!before.Any(p => Same(p.Port, candidate.Port)) ||
-             (selected is not null && Same(selected.Port, candidate.Port) &&
-              (selectedPortDisappeared || (selected.UsbIdentity is not null && !Same(selected.UsbIdentity, candidate.UsbIdentity))))))
-            .ToArray();
-        if (matches.Length > 1) throw new IOException("More than one bootloader appeared. Disconnect other boards and try again.");
-        return matches.SingleOrDefault()?.Port;
+        bool originalStillPresent = expected is null && selected is not null &&
+            now.Any(p => Same(p.Port, selected.Port) && Same(p.UsbIdentity, selected.UsbIdentity));
+        string? match = null;
+        foreach (var candidate in now)
+        {
+            if (IsUnsupportedProMicro(candidate.UsbIdentity)) continue;
+
+            bool sameLocation = selected?.UsbLocation is not null && Same(selected.UsbLocation, candidate.UsbLocation);
+            if (selected?.UsbLocation is not null && candidate.UsbLocation is not null && !sameLocation) continue;
+
+            bool samePort = selected is not null && Same(selected.Port, candidate.Port);
+            bool returned = samePort && selectedPortDisappeared;
+            if (originalStillPresent && !returned) continue;
+            bool changedIdentity = samePort && selected!.UsbIdentity is not null && !Same(selected.UsbIdentity, candidate.UsbIdentity);
+            if (before.Any(p => Same(p.Port, candidate.Port)) && !returned && !changedIdentity) continue;
+
+            bool expectedLoader = expected is null ? IsBootloader(candidate.UsbIdentity) : Same(candidate.UsbIdentity, expected);
+            // The sketch supplies its own VID/PID. A clone's factory loader can use a different one.
+            // A location-matched alternative or returning selected COM port needs an AVR109 signature probe.
+            if (!expectedLoader && !sameLocation && !returned) continue;
+            if (match is not null) throw new IOException("More than one possible bootloader appeared. Disconnect other boards and try again.");
+            match = candidate.Port;
+        }
+        if (match is not null || !probeSelectedInPlace || selected is null || expected is null) return match;
+
+        // Some Windows drivers keep the original COM entry throughout a reset. Probe only the explicitly
+        // selected endpoint after a 1200-baud touch. Its application ID always requires an AVR109 signature.
+        return now.FirstOrDefault(p => Same(p.Port, selected.Port) && Same(p.UsbIdentity, selected.UsbIdentity) &&
+            Same(p.UsbLocation, selected.UsbLocation))?.Port;
     }
+
+    public static string? PhysicalUsbLocation(string locationPaths)
+    {
+        foreach (string path in locationPaths.Split('\0', StringSplitOptions.RemoveEmptyEntries))
+        {
+            // Composite application interfaces add USBMI(n) below the physical USB socket.
+            var match = System.Text.RegularExpressions.Regex.Match(path, @"^(.+#USB\([0-9A-F]+\))(?:#USBMI\([0-9A-F]+\))?$",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            if (match.Success) return match.Groups[1].Value;
+        }
+        return null;
+    }
+
+    public static bool IsAtmega32U4BootSignature(ReadOnlySpan<byte> response) =>
+        response is [0x87, 0x95, 0x1E]; // AVR109 's' returns the signature in reverse order.
 
     private static bool Same(string? a, string? b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
