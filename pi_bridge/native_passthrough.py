@@ -348,7 +348,7 @@ def main():
                     mouse = mouse_report(report_descriptor, packet_size)
                     print(f"Native mouse report {mouse.report_id}, {mouse.length} bytes, "
                           f"buttons {', '.join(mouse.buttons)}.", flush=True)
-                    mapping = repeat_settings(args.config.with_name("native-repeat.json"), args.port, mouse)
+                    mapping = repeat_settings(args.config.with_suffix(".native-repeat.json"), args.port, mouse)
                 with mapping as repeat:
                     passthrough_functionfs(controllers[0].name, descriptors, layout, usb, args.seconds,
                                            args.trace_hidpp, repeat)

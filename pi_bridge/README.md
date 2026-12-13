@@ -187,7 +187,7 @@ python3 -m pi_bridge.native_passthrough --backend functionfs --connect --seconds
 
 Move the mouse once, then hold G8. By default the Pi sends left-button presses and releases through the Logitech mouse interface. The rate is 13 clicks per second with ±10% variation and a 35–50 ms button hold. Release G8 to stop. Normal movement, scrolling, and physical button inputs still flow during repeat. Holding physical left keeps left down while repeat runs.
 
-Use the same SSH tunnel as for the regular bridge to open the native settings at `http://127.0.0.1:8765/`. Select G6, G7, G8, or G9 as the trigger and choose any button listed for the receiver's mouse report. The settings page also shows the last detected G6–G9 transition after refresh. Repeat settings apply during the test and are saved in `native-repeat.json` beside the regular settings file. Use `--port` if the tunnel uses a different Pi port.
+Use the same SSH tunnel as for the regular bridge to open the native settings at `http://127.0.0.1:8765/`. Select G6, G7, G8, or G9 as the trigger and choose any button listed for the receiver's mouse report. The settings page also shows the last detected G6–G9 transition after refresh. Repeat settings apply during the test and are saved in `settings.native-repeat.json` beside the default `settings.json`. Use `--port` if the tunnel uses a different Pi port.
 
 Use **Optional mouse sequence** to loop several mouse-button clicks while holding the trigger. For example, enter `Left 35 40` on one line and `Right 45 70` on the next to alternate buttons with separate hold times and release gaps. The times are in milliseconds. Releasing the trigger cancels the sequence, and movement still passes through while it runs.
 
