@@ -83,7 +83,8 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
         if (command.Op == 'F' && Identity?.SupportsF24 != true)
         { log.Drop(); log.Write("F24 board output needs firmware 1.2.0 or newer. Use software F24 or update firmware."); return false; }
         if (command.Op == 'L' && Identity?.SupportsLeds != true) return false;
-        if (command.Op == 'N' && Identity?.SupportsUsbName != true) return false;
+        if (command.Op == 'N' && (Identity is not { SupportsUsbName: true } board ||
+            command.Value > (ushort)(board.SupportsUsbMouse ? BoardUsbMode.Mouse : BoardUsbMode.Input))) return false;
         if (Interlocked.Increment(ref queued) > 128) { Interlocked.Decrement(ref queued); log.Drop(); EmergencyStop(); return false; }
         queue.Enqueue((command, epoch)); wake.Set(); return true;
     }
@@ -249,7 +250,7 @@ internal sealed class SerialConnection : ICommandSink, IMotionSink, IDisposable
                 Volatile.Write(ref ledSettings, leds);
                 continue;
             }
-            if (Identity?.SupportsUsbName == true && BoardUsbName.Parse(line) is { } name)
+            if (Identity is { SupportsUsbName: true } board && BoardUsbName.Parse(line, board.SupportsUsbMouse) is { } name)
             {
                 Volatile.Write(ref usbName, name);
                 continue;

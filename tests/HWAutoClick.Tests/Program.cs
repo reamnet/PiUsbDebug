@@ -77,9 +77,18 @@ Check(!new DeviceIdentity("1.3.0", 1, 0, 0, 0, true).SupportsCursorWiggle &&
     new DeviceIdentity("1.4.0", 1, 0, 0, 0, true).SupportsCursorWiggle, "Wiggle requires firmware 1.4.0 or newer");
 Check(!new DeviceIdentity("1.4.0", 1, 0, 0, 0, true).SupportsUsbName &&
     new DeviceIdentity("1.5.0", 1, 0, 0, 0, true).SupportsUsbName &&
-    BoardUsbName.Parse("USBNAME|1|0\r") == new BoardUsbName(true, false) &&
-    BoardUsbName.Parse("USBNAME|2|0") is null && BoardUsbName.Set(true) == new Command((byte)'N', 1),
+    BoardUsbName.Parse("USBNAME|1|0\r") == new BoardUsbName(BoardUsbMode.Input, BoardUsbMode.Board) &&
+    BoardUsbName.Parse("USBNAME|2|0") is null && BoardUsbName.Set(BoardUsbMode.Input) == new Command((byte)'N', 1),
     "USB product name controls require firmware 1.5.0 and distinguish the saved name from the active name");
+Check(!new DeviceIdentity("1.5.0", 1, 0, 0, 0, true).SupportsUsbMouse &&
+    new DeviceIdentity("1.6.0", 1, 0, 0, 0, true).SupportsUsbMouse &&
+    BoardUsbName.Set(BoardUsbMode.Mouse) == new Command((byte)'N', 2),
+    "Dedicated mouse mode requires firmware 1.6.0");
+Check(BoardUsbName.Parse("USBNAME|2|1\r", true) == new BoardUsbName(BoardUsbMode.Mouse, BoardUsbMode.Input) &&
+    BoardUsbName.Parse("USBNAME|0|2", true) == new BoardUsbName(BoardUsbMode.Board, BoardUsbMode.Mouse) &&
+    BoardUsbName.Parse("USBNAME|2|2", true) == new BoardUsbName(BoardUsbMode.Mouse, BoardUsbMode.Mouse) &&
+    BoardUsbName.Parse("USBNAME|3|2", true) is null && BoardUsbName.Parse("USBNAME|2|", true) is null,
+    "Mouse mode can be applied and restored, and invalid USB modes are rejected");
 Check(Protocol.Crc("123456789"u8) == 0xF4, "CRC-8 standard check vector");
 Check(Protocol.TryIdentity("HWAC/1|1.0.0|1234ABCD|12|0|1|1\r", out var id) && id?.Id == 0x1234ABCD && id.Overflow == 1, "Identity parsing");
 Check(!Protocol.TryIdentity("other firmware", out _) && !Protocol.TryIdentity("HWAC/2|x|12345678|0|0|0|0", out _), "Reject unrelated or incompatible firmware");

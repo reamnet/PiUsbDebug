@@ -335,14 +335,17 @@ public partial class MainWindow : Window
             connection.Connected && connection.Identity?.SupportsLeds == true ? "Waiting for the board LED settings…" :
             "Board LED controls require a connection with firmware 1.3.0 or newer.";
         var usbName = connection.Connected ? connection.UsbName : null;
-        UsbNameButton.IsEnabled = usbName is not null && !usbNameChanging && !firmwareProgramming;
-        UsbNameButton.Content = usbName?.Saved == true ? "Use original USB name" : $"Use {BoardUsbName.HwacName}";
+        bool canChange = usbName is not null && !usbNameChanging && !firmwareProgramming;
+        bool supportsMouse = connection.Identity?.SupportsUsbMouse == true;
+        UsbMouseButton.IsEnabled = canChange && supportsMouse && usbName?.Saved != BoardUsbMode.Mouse;
+        UsbNameButton.IsEnabled = canChange && usbName?.Saved != BoardUsbMode.Input;
+        UsbDefaultButton.IsEnabled = canChange && usbName?.Saved != BoardUsbMode.Board;
         UsbNameStatus.Text = usbName is not null
             ? usbName.Active == usbName.Saved
-                ? $"USB product name is set to {BoardUsbName.Label(usbName.Active)}."
+                ? $"Using {BoardUsbName.Label(usbName.Active)}." + (supportsMouse ? "" : " Dedicated mouse mode requires firmware 1.6.0 or newer.")
                 : $"Unplug and reconnect the board to use {BoardUsbName.Label(usbName.Saved)}."
             : connection.Connected && connection.Identity?.SupportsUsbName != true
-                ? "USB product name controls require firmware 1.5.0 or newer."
+                ? "USB naming requires firmware 1.5.0 or newer. Dedicated mouse mode requires 1.6.0 or newer."
                 : "";
         PullStatus.Text = !connection.Connected ? "Pull-down: waiting for a board connection." :
             connection.Identity?.SupportsMotion != true ? "Pull-down needs firmware 1.1.0 or newer. Use Firmware setup to upload this release." :
@@ -653,33 +656,35 @@ public partial class MainWindow : Window
         if (usbNameChanging || firmwareProgramming || !connection.Connected ||
             connection.Identity is not { SupportsUsbName: true } identity || connection.UsbName is not { } original) return;
 
+        var requested = sender == UsbMouseButton ? BoardUsbMode.Mouse :
+            sender == UsbNameButton ? BoardUsbMode.Input : BoardUsbMode.Board;
+        if (requested == original.Saved) return;
         SetEnabled(false);
-        bool useHwacName = !original.Saved;
-        if (!connection.TrySend(BoardUsbName.Set(useHwacName)))
+        if (!connection.TrySend(BoardUsbName.Set(requested)))
         {
-            Notice.Text = "Could not send the USB name change.";
+            Notice.Text = "Could not send the USB mode change.";
             return;
         }
 
         usbNameChanging = true;
-        UsbNameButton.IsEnabled = false;
-        Notice.Text = "Waiting for the board to save the USB name…";
+        UpdateStatus();
+        Notice.Text = "Waiting for the board to save the USB mode…";
         try
         {
             var elapsed = Stopwatch.StartNew();
             while (!exiting && connection.Connected && connection.Identity?.Id == identity.Id &&
                 elapsed.Elapsed < TimeSpan.FromSeconds(3))
             {
-                if (connection.UsbName is { } updated && updated.Saved == useHwacName)
+                if (connection.UsbName is { } updated && updated.Saved == requested)
                 {
                     Notice.Text = updated.Active == updated.Saved
-                        ? "The saved USB name matches the active name."
-                        : "USB name saved. Unplug and reconnect the board to apply it.";
+                        ? "The saved USB mode matches the active mode."
+                        : "USB mode saved. Unplug and reconnect the board to apply it.";
                     return;
                 }
                 await Task.Delay(50);
             }
-            if (!exiting) Notice.Text = "The board did not confirm the USB name. Reconnect to check the saved name.";
+            if (!exiting) Notice.Text = "The board did not confirm the USB mode. Reconnect to check the saved mode.";
         }
         finally { usbNameChanging = false; }
     }

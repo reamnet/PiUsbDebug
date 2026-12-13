@@ -199,9 +199,14 @@
                                     <Button Content="Test right click" Click="TestRightClick"/>
                                     <Button Content="Firmware setup" Click="FirmwareClick"/>
                                     <Button x:Name="BoardLedButton" Content="Board LEDs…" Click="BoardLedsClick" IsEnabled="False"/>
-                                    <Button x:Name="UsbNameButton" Content="Use HWAC USB Input" Click="UsbNameClick" IsEnabled="False"/>
                                 </WrapPanel>
                                 <TextBlock x:Name="LedStatus" Style="{StaticResource SupportingText}"/>
+                                <WrapPanel Margin="0,8,0,0">
+                                    <Button x:Name="UsbMouseButton" Content="Use HWAC USB Mouse" Click="UsbNameClick" IsEnabled="False"
+                                            ToolTip="Give the standard three-button wheel mouse its own HID interface. Requires firmware 1.6.0 or newer."/>
+                                    <Button x:Name="UsbNameButton" Content="Use HWAC USB Input" Click="UsbNameClick" IsEnabled="False"/>
+                                    <Button x:Name="UsbDefaultButton" Content="Restore board default" Click="UsbNameClick" IsEnabled="False"/>
+                                </WrapPanel>
                                 <TextBlock x:Name="UsbNameStatus" Style="{StaticResource SupportingText}"/>
                             </StackPanel>
                         </Border>

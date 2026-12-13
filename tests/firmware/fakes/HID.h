@@ -7,7 +7,9 @@ struct HIDSubDescriptor {
   uint16_t length;
   HIDSubDescriptor(const void* d, uint16_t size) : data(d), length(size) {}
 };
-struct FakeHid {
+struct HID_ {
+  static inline HID_* latest = nullptr;
+  HID_() { latest = this; }
   struct Report { uint8_t id; std::vector<uint8_t> data; };
   std::vector<Report> reports;
   std::vector<uint8_t> descriptor;
@@ -22,4 +24,4 @@ struct FakeHid {
   }
   bool f24Down() const { return !reports.empty() && reports.back().id == 2 && reports.back().data.size() == 8 && reports.back().data[2] == 0x73; }
 };
-inline FakeHid& HID() { static FakeHid instance; return instance; }
+inline HID_& HID() { static HID_ instance; return instance; }

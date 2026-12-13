@@ -72,7 +72,7 @@ internal sealed class KeyboardHook : IDisposable
                 else
                 {
                     rawEventTime = unchecked((int)msg.Time);
-                    mouse?.Process(msg.Id, msg.Hwnd, msg.WParam, msg.LParam);
+                    mouse?.Process(msg.Id, msg.Hwnd, msg.WParam, msg.LParam, rawEventTime);
                 }
             }
         }

@@ -24,7 +24,7 @@ Standard CRC test: ASCII `123456789` → `F4`. Default left click: `A5 43 05 00 
 | `Y` (firmware 1.3.0+) | 0 | Read stored LED settings |
 | `L` (firmware 1.3.0+) | Packed LED configuration | Save settings on a paired board and acknowledge the saved value |
 | `Z` (firmware 1.5.0+) | 0 | Read saved and active USB product name modes |
-| `N` (firmware 1.5.0+) | 0 = board default, 1 = HWAC USB Input | Save the USB product name on a paired board and return both modes |
+| `N` (firmware 1.5.0+) | 0 = board default, 1 = HWAC USB Input, 2 = HWAC USB Mouse (1.6.0+) | Save the USB mode on a paired board and return both modes |
 | `C` | 1–1000 ms, or 0 for firmware default | Enqueue one left click |
 | `R` | same | Enqueue one right click |
 | `M` | same | Enqueue one middle click |
@@ -36,7 +36,7 @@ Standard CRC test: ASCII `123456789` → `F4`. Default left click: `A5 43 05 00 
 
 Firmware 1.4.0 and later accepts bit 15 on `C`, `R`, and `M` to request a cursor wiggle. The remaining bits give the normal click duration. When the board starts the click with no manual hold active, it sends relative X movements of +1 and −1 before pressing the button. The Windows app sends ordinary clicks to older firmware.
 
-`Z` and a successful `N` reply with `USBNAME|<saved>|<active>` followed by CRLF. The board loads the saved mode from EEPROM address 20 at power-up, before USB enumeration.
+`Z` and a successful `N` reply with `USBNAME|<saved>|<active>` followed by CRLF. The board loads the saved mode from EEPROM address 20 at power-up, before USB enumeration. Modes 0 and 1 share a HID interface between the mouse and keyboard. Mode 2 puts the F24 keyboard on a second HID interface, leaving the standard Arduino Mouse report on the first. All modes use the same CDC commands.
 
 Discovery and pairing use `?`, `P`, and `Q`. `K` renews the lease, `X` releases all and arms a paired board, and `Y` reads the LEDs. `L` requires pairing. D and U accept a single-button mask. Pairing writes the ID/complement and then the magic marker, so a partially written identity fails validation on boot.
 

@@ -1,6 +1,6 @@
 # HWAC Windows setup and board programmer
 
-Run **HWAC-Setup.exe** from the [GitHub release](https://github.com/reamnet/HWAutoClick/releases/latest). It includes the app, .NET runtime, firmware 1.5.0, AVRDUDE 8.3, guides, and corresponding firmware/programmer sources. Installation and programming work offline. No Arduino IDE, separate .NET installation, administrator access, or security-setting changes are required. The EXE is unsigned.
+Run **HWAC-Setup.exe** from the [GitHub release](https://github.com/reamnet/HWAutoClick/releases/latest). It includes the app, .NET runtime, firmware 1.6.0, AVRDUDE 8.3, guides, and corresponding firmware/programmer sources. Installation and programming work offline. No Arduino IDE, separate .NET installation, administrator access, or security-setting changes are required. The EXE is unsigned.
 
 ## Install or update
 
@@ -36,7 +36,7 @@ Canceling the wait is available before writing starts. During writing and verifi
 
 ## Test after upload or reconnect
 
-Confirm firmware 1.5.0 when using the current bundle. Device Manager should show the board's CDC COM interface and HID mouse/keyboard collections. Set a 20 ms click duration, enable the row and **Enable mappings**, Apply, move the pointer over a harmless visible button, and trigger the binding. Avoid leaving the cursor over the Test button itself, which can cause generated clicks to press it again. See [testing.md](testing.md) for acceptance.
+Confirm firmware 1.6.0 when using the current bundle. Device Manager should show the board's CDC COM interface and HID mouse/keyboard collections. Set a 20 ms click duration, enable the row and **Enable mappings**, Apply, move the pointer over a harmless visible button, and trigger the binding. Avoid leaving the cursor over the Test button itself, which can cause generated clicks to press it again. See [testing.md](testing.md) for acceptance.
 
 **Board clicks** counts firmware outputs started, not clicks received by Windows. If the counter increases without real clicks, exit, unplug/replug, wait for enumeration, reopen, Refresh, and explicitly reconnect. Check whether the board's additional HID mouse appears without an error. A full Windows restart resolved this symptom on the user's PC; that is consistent with stale USB/HID state, but the exact cause was not established. Software F24 needs no board; board F24 requires 1.2.0.
 

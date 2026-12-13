@@ -45,7 +45,7 @@ internal sealed class RawMouseInput : IDisposable
         engine.PumpAlive(Stopwatch.GetTimestamp());
         pulse = new Timer(_ => PostThreadMessage(threadId, PulseMessage, UIntPtr.Zero, IntPtr.Zero), null, 100, 100);
     }
-    public bool Process(uint message, IntPtr hwnd, UIntPtr wparam, IntPtr lparam)
+    public bool Process(uint message, IntPtr hwnd, UIntPtr wparam, IntPtr lparam, int eventTime)
     {
         if (message == PulseMessage)
         {
@@ -81,7 +81,7 @@ internal sealed class RawMouseInput : IDisposable
             bool board = isBoard(state.Path) || state.Path.Contains("VID_1B4F&PID_9206", StringComparison.OrdinalIgnoreCase) ||
                 state.Path.Contains("VID_2341&PID_8036", StringComparison.OrdinalIgnoreCase) || state.Path.Contains("VID_2A03&PID_8036", StringComparison.OrdinalIgnoreCase);
             ushort flags = packet.Buttons;
-            monitor.Mouse(state.Path, flags, board, packet.ButtonData);
+            monitor.Mouse(state.Path, flags, board, packet.ButtonData, eventTime);
             if (board) { triggers.Remove(packet.Device.ToInt64()); engine.Remove(packet.Device.ToInt64()); return true; }
             triggers.Process(packet.Device.ToInt64(), flags, packet.ButtonData);
             if ((flags & 0x0F) == 0) return true; // Movement alone must not rearm a chord after toggle/Apply/stop.

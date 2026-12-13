@@ -2,7 +2,7 @@
 
 A Windows 10/11 x64 controller for keyboard macros, mouse bindings, and Pro Micro USB output. Use keyboard keys, mouse buttons, or supported Logitech HID input to trigger actions. A persistent USB CDC serial connection carries five-byte commands; the ATmega32U4 sends mouse reports and times button release. One USB cable supplies power, serial communication, and the HID mouse interface. No GPIO, soldering, AutoHotkey, Interception, or custom Windows input driver is used.
 
-This board is a separate USB mouse alongside your existing mouse. It uses the board package's USB vendor and product IDs. Firmware 1.5.0 can use **HWAC USB Input** as its product name. Compatibility depends on Windows and the receiving application. This project does not bypass application security or anti-cheat protections.
+This board is a separate USB mouse alongside your existing mouse. It uses the board package's USB vendor and product IDs. Firmware 1.6.0 adds a [dedicated USB mouse mode](docs/firmware-setup.md#dedicated-usb-mouse-mode) with separate HID interfaces for the mouse and F24 keyboard. Compatibility depends on Windows and the receiving application. This project does not bypass application security or anti-cheat protections.
 
 ## Download and documentation
 
@@ -14,7 +14,7 @@ This board is a separate USB mouse alongside your existing mouse. It uses the bo
 - [Firmware upload guide](docs/firmware-setup.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Build validation and limitations](docs/validation.md) · [Changelog](CHANGELOG.md)
 
-The GitHub release includes firmware **1.5.0** with optional cursor wiggle and the **HWAC USB Input** product name setting. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. The setup EXE offers an optional desktop shortcut and includes the settings GUI and F24 recording helper.
+The GitHub release includes firmware **1.6.0** with an optional dedicated mouse interface, cursor wiggle, and the **HWAC USB Input** product name setting. The Windows app can [copy HID details for the mouse you click with](docs/mouse-input.md#copy-the-hid-details-of-the-mouse-you-click-with) without a firmware update. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. The setup EXE offers an optional desktop shortcut and includes the settings GUI and F24 recording helper.
 
 ## First use
 

@@ -7,9 +7,9 @@
 
 // Native USB CDC + HID; 5V/16MHz ATmega32U4 only. No GPIO or external wiring.
 namespace {
-F24Keyboard keyboard;
-Hwac::BoardLeds leds;
 Hwac::UsbProductName usbProductName;
+F24Keyboard keyboard(usbProductName.activeMode() == Hwac::UsbMode::Mouse);
+Hwac::BoardLeds leds;
 const int LedEepromAddress = 16; // Leave the existing 12-byte pairing record at address zero.
 struct SavedLeds { uint16_t value; uint16_t inverse; };
 const uint8_t F24Key = 8; // Internal queue target; never accepted as a mouse-button mask.
@@ -43,7 +43,7 @@ void releaseAll() {
 }
 void identify() {
   char id[9]; snprintf(id, sizeof(id), "%08lX", (unsigned long)boardId);
-  Serial.print(F("HWAC/1|1.5.0|")); Serial.print(id); Serial.print('|');
+  Serial.print(F("HWAC/1|1.6.0|")); Serial.print(id); Serial.print('|');
   Serial.print(clicks); Serial.print('|'); Serial.print(errors + parser.errors); Serial.print('|'); Serial.print(overflow); Serial.print('|'); Serial.println(armed ? 1 : 0);
 }
 void reportLeds() {
@@ -53,9 +53,9 @@ void reportLeds() {
 
 void reportUsbName() {
   Serial.print(F("USBNAME|"));
-  Serial.print(usbProductName.savedHwacName() ? 1 : 0);
+  Serial.print((int)usbProductName.savedMode());
   Serial.print('|');
-  Serial.println(usbProductName.activeHwacName() ? 1 : 0);
+  Serial.println((int)usbProductName.activeMode());
 }
 
 bool buttonMask(uint16_t value) { return value == 1 || value == 2 || value == 4; }
@@ -65,8 +65,8 @@ void command(uint8_t op, uint16_t value) {
   if (op == 'Y' && value == 0) { reportLeds(); return; }
   if (op == 'Z' && value == 0) { reportUsbName(); return; }
   if (op == 'N') {
-    if (!boardId || value > 1) { ++errors; return; }
-    usbProductName.save(value != 0);
+    if (!boardId || value > (uint16_t)Hwac::UsbMode::Mouse) { ++errors; return; }
+    usbProductName.save(static_cast<Hwac::UsbMode>(value));
     reportUsbName(); return;
   }
   if (op == 'L') {

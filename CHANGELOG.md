@@ -1,5 +1,10 @@
 # Changelog
 
+## HWAC v1.6.0
+
+- Added **Copy click HID info** to **Input monitor**. Click it with the mouse you want to inspect to copy its Windows HID details to the clipboard. This feature works without a firmware update.
+- Added **Use HWAC USB Mouse** under **Board & F24**. This optional mode gives the Pro Micro mouse and F24 keyboard separate HID interfaces. Upload firmware 1.6.0, select the mode, and reconnect the board.
+
 ## HWAC v1.5.0
 
 - Added an optional cursor wiggle for timed hardware clicks. The Pro Micro sends one horizontal HID count right and one left before the press. The setting starts off.

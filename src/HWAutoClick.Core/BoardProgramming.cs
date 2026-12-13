@@ -157,7 +157,7 @@ public static class BoardProgramming
     {
         var manifest = JsonSerializer.Deserialize<ProgrammingManifest>(File.ReadAllText(Path.Combine(root, "programmer", "manifest.json")), new JsonSerializerOptions(JsonSerializerDefaults.Web))
             ?? throw new InvalidDataException("Missing programmer manifest.");
-        if (manifest.FirmwareVersion is not ("1.2.0" or "1.2.1" or "1.3.0" or "1.4.0" or "1.5.0") || manifest.ToolHashes is null) throw new InvalidDataException("Unsupported firmware package.");
+        if (manifest.FirmwareVersion is not ("1.2.0" or "1.2.1" or "1.3.0" or "1.4.0" or "1.5.0" or "1.6.0") || manifest.ToolHashes is null) throw new InvalidDataException("Unsupported firmware package.");
         void Verify(string path, string? hash)
         {
             using var file = File.OpenRead(path);

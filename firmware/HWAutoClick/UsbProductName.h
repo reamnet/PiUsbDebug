@@ -3,16 +3,21 @@
 #include <PluggableUSB.h>
 
 namespace Hwac {
+enum class UsbMode : uint8_t { Board, Input, Mouse };
+
 class UsbProductName : public PluggableUSBModule {
   static constexpr int EepromAddress = 20; // After the pairing record and LED settings.
   static constexpr uint16_t HwacNameMarker = 0xA65B;
-  bool saved;
-  const bool active;
+  static constexpr uint16_t MouseMarker = 0xC73E;
+  UsbMode saved;
+  const UsbMode active;
 
-  static bool readPreference() {
+  static UsbMode readPreference() {
     uint16_t marker;
     EEPROM.get(EepromAddress, marker);
-    return marker == HwacNameMarker;
+    if (marker == MouseMarker) return UsbMode::Mouse;
+    if (marker == HwacNameMarker) return UsbMode::Input;
+    return UsbMode::Board;
   }
 
 public:
@@ -20,14 +25,14 @@ public:
     PluggableUSB().plug(this);
   }
 
-  bool savedHwacName() const { return saved; }
-  bool activeHwacName() const { return active; }
+  UsbMode savedMode() const { return saved; }
+  UsbMode activeMode() const { return active; }
 
-  void save(bool useHwacName) {
-    if (saved == useHwacName) return;
-    const uint16_t marker = useHwacName ? HwacNameMarker : 0;
+  void save(UsbMode mode) {
+    if (saved == mode) return;
+    const uint16_t marker = mode == UsbMode::Mouse ? MouseMarker : mode == UsbMode::Input ? HwacNameMarker : 0;
     EEPROM.put(EepromAddress, marker);
-    saved = useHwacName;
+    saved = readPreference();
   }
 
 protected:
@@ -36,15 +41,18 @@ protected:
   uint8_t getShortName(char*) override { return 0; }
 
   int getDescriptor(USBSetup& request) override {
-    if (!active || request.bmRequestType != (REQUEST_DEVICETOHOST | REQUEST_STANDARD | REQUEST_DEVICE) ||
+    if (active == UsbMode::Board || request.bmRequestType != (REQUEST_DEVICETOHOST | REQUEST_STANDARD | REQUEST_DEVICE) ||
         request.bRequest != GET_DESCRIPTOR || request.wValueH != USB_STRING_DESCRIPTOR_TYPE ||
         request.wValueL != IPRODUCT) return 0;
 
-    static const char16_t product[] PROGMEM = u"HWAC USB Input";
-    // Replace the UTF-16 terminator with the two-byte USB string header.
-    const uint8_t header[] = {sizeof(product), USB_STRING_DESCRIPTOR_TYPE};
+    static const char16_t input[] PROGMEM = u"HWAC USB Input";
+    static const char16_t mouse[] PROGMEM = u"HWAC USB Mouse";
+    const bool useMouse = active == UsbMode::Mouse;
+    const uint8_t length = useMouse ? sizeof(mouse) : sizeof(input);
+    // The two-byte header takes the place of the UTF-16 terminator.
+    const uint8_t header[] = {length, USB_STRING_DESCRIPTOR_TYPE};
     if (USB_SendControl(0, header, sizeof(header)) < 0) return -1;
-    return USB_SendControl(TRANSFER_PGM, product, sizeof(product) - sizeof(char16_t));
+    return USB_SendControl(TRANSFER_PGM, useMouse ? mouse : input, length - sizeof(char16_t));
   }
 };
 }

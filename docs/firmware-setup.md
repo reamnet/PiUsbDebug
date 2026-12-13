@@ -6,7 +6,7 @@ Use an **ATmega32U4, 5V, 16MHz** Pro Micro and a data-capable USB cable. This fi
 
 ## Firmware versions
 
-Changing the USB product name requires **firmware 1.5.0**. Cursor wiggle requires 1.4.0 or newer. The checked-in downloads bundle 1.3.0, which supports persistent RX/TX LED settings. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. After uploading, reconnect and confirm the firmware version in the app. Normal uploads preserve the paired EEPROM ID. Keep the sketch and its headers together.
+Dedicated mouse mode requires **firmware 1.6.0**. The **HWAC USB Input** name is available on 1.5.0 and newer. Cursor wiggle requires 1.4.0 or newer. The checked-in downloads bundle 1.3.0, which supports persistent RX/TX LED settings. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. After uploading, reconnect and confirm the firmware version in the app. Normal uploads preserve the paired EEPROM ID. Keep the sketch and its headers together.
 
 ## Arduino IDE 2 procedure
 
@@ -24,7 +24,17 @@ Windows 10/11 normally uses its built-in USB CDC (`usbser`) and HID drivers. If 
 
 ## Expected Device Manager result
 
-Under Ports, a SparkFun/Arduino-compatible serial device; under Human Interface Devices/Mice, an additional HID-compliant mouse. Both are interfaces of the **same physical board and cable**. The existing Logitech mouse continues working independently. With firmware 1.5.0, **Board & F24 → Use HWAC USB Input** saves an alternate product name. Unplug the board and plug it back in to apply it. Windows may still show the generic names assigned by its drivers. The board keeps the package's VID/PID (1B4F:9206 for the SparkFun 5V Pro Micro), serial descriptor, and CDC/HID interfaces.
+Windows should list a serial device under Ports and an additional HID-compliant mouse under Mice. Both use the same board and cable. Windows may use its own driver labels. The board keeps the package's VID/PID (1B4F:9206 for the SparkFun 5V Pro Micro).
+
+## Dedicated USB mouse mode
+
+1. Open **Board & F24** in the updated app. Use **Firmware setup** to update the Pro Micro, then connect and confirm firmware 1.6.0 or newer.
+2. Select **Use HWAC USB Mouse**. HWAC pauses mappings. Wait for the board to confirm the saved mode.
+3. Unplug and reconnect the board. Windows may assign a new COM port. If needed, refresh devices and connect to the new port. Confirm the active mode, then enable your mappings.
+
+This mode gives the standard three-button wheel mouse and the F24 keyboard separate HID interfaces. HWAC still uses the serial interface for commands. The Arduino core derives its USB serial string from the HID layout, so changing that layout can change the string. Your saved HWAC pairing ID stays in EEPROM.
+
+Select **Restore board default** or **Use HWAC USB Input** and reconnect to return to the shared HID interface.
 
 ## Arduino CLI
 

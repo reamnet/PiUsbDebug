@@ -5,6 +5,7 @@ namespace HWAutoClick.Core;
 public sealed class InputMonitor
 {
     private readonly ConcurrentQueue<string> entries = new();
+    private readonly Queue<(int Time, ushort Flags, string Path, bool Board)> edges = new();
     private int enabled;
     private int version;
     private int allKeys;
@@ -17,7 +18,36 @@ public sealed class InputMonitor
     public int Version => Volatile.Read(ref version);
     public void Start() { Clear(); Interlocked.Increment(ref version); Volatile.Write(ref enabled, 1); }
     public void Pause() => Volatile.Write(ref enabled, 0);
-    public void Clear() { while (entries.TryDequeue(out _)) { } }
+    public void Clear()
+    {
+        lock (edges) edges.Clear();
+        while (entries.TryDequeue(out _)) { }
+    }
+
+    // WPF and WM_INPUT use Windows message times on different threads. Allow one
+    // timer tick of skew, including across the signed millisecond counter rollover.
+    public string? ClickSource(int pressed, int released, bool swapped)
+    {
+        static bool Near(int time, int target) => unchecked(time - target) is >= -16 and <= 16;
+        int down = swapped ? 4 : 1;
+        string? path = null;
+        bool sawDown = false, sawUp = false;
+        lock (edges)
+        {
+            if (!IsCapturing) return null;
+            foreach (var edge in edges)
+            {
+                bool press = (edge.Flags & down) != 0 && Near(edge.Time, pressed);
+                bool release = (edge.Flags & (down << 1)) != 0 && Near(edge.Time, released);
+                if (!press && !release) continue;
+                if (edge.Board || (path != null && path != edge.Path)) return null;
+                path = edge.Path;
+                sawDown |= press;
+                sawUp |= sawDown && release;
+            }
+        }
+        return sawUp ? path : null;
+    }
     public string Snapshot() => string.Join(Environment.NewLine, entries.ToArray());
     public void Info(string message) { if (IsCapturing) Add(message); }
     public void Hid(string device, ReadOnlySpan<byte> packet)
@@ -25,9 +55,17 @@ public sealed class InputMonitor
         if (!IsCapturing) return;
         foreach (string report in HidReports.Describe(packet)) Add($"Logitech HID: {report} · {device}");
     }
-    public void Mouse(string device, ushort flags, bool board, short wheelDelta = 0)
+    public void Mouse(string device, ushort flags, bool board, short wheelDelta = 0, int? eventTime = null)
     {
         if (Volatile.Read(ref enabled) == 0) return;
+        if (eventTime is int time && (flags & 0x0F) != 0)
+        {
+            lock (edges)
+            {
+                if (edges.Count == 32) edges.Dequeue();
+                edges.Enqueue((time, flags, device, board));
+            }
+        }
         string source = board ? "board output" : "device input";
         for (int index = 0; index < MouseButtonTriggers.Buttons.Count; index++)
         {

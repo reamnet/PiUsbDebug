@@ -18,12 +18,6 @@ internal sealed class LogitechHidCapture(IntPtr window, InputMonitor monitor, Ac
         [FieldOffset(20)] public ushort UsagePage;
         [FieldOffset(22)] public ushort Usage;
     }
-    [StructLayout(LayoutKind.Explicit, Size = 64)] private struct Caps
-    {
-        [FieldOffset(4)] public ushort InputBytes;
-        [FieldOffset(6)] public ushort OutputBytes;
-        [FieldOffset(8)] public ushort FeatureBytes;
-    }
     [StructLayout(LayoutKind.Sequential)] private struct Registration { public ushort Page, Usage; public uint Flags; public IntPtr Window; }
     [StructLayout(LayoutKind.Explicit, Size = 24)] private struct Header
     {
@@ -103,8 +97,8 @@ internal sealed class LogitechHidCapture(IntPtr window, InputMonitor monitor, Ac
         IntPtr data = Marshal.AllocHGlobal((int)size);
         try
         {
-            if (GetPreparsed(device, 0x20000005, data, ref size) == uint.MaxValue || HidP_GetCaps(data, out var caps) != 0x110000) return "report lengths unavailable";
-            return $"report bytes: input={caps.InputBytes}, output={caps.OutputBytes}, feature={caps.FeatureBytes}";
+            if (GetPreparsed(device, 0x20000005, data, ref size) == uint.MaxValue || !HidCapabilities.TryRead(data, out var caps)) return "report lengths unavailable";
+            return caps.ReportLengths;
         }
         finally { Marshal.FreeHGlobal(data); }
     }
@@ -127,5 +121,4 @@ internal sealed class LogitechHidCapture(IntPtr window, InputMonitor monitor, Ac
     [DllImport("user32.dll", EntryPoint = "GetRawInputData", SetLastError = true)] private static extern uint GetHeader(IntPtr input, uint command, out Header data, ref uint size, uint headerSize);
     [DllImport("user32.dll", EntryPoint = "GetRawInputData", SetLastError = true)] private static extern uint GetData(IntPtr input, uint command, IntPtr data, ref uint size, uint headerSize);
     [DllImport("user32.dll", EntryPoint = "GetRawInputData", SetLastError = true)] private static extern uint GetBytes(IntPtr input, uint command, [Out] byte[] data, ref uint size, uint headerSize);
-    [DllImport("hid.dll")] private static extern int HidP_GetCaps(IntPtr preparsed, out Caps caps);
 }

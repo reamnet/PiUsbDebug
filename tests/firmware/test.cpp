@@ -13,9 +13,9 @@ void send(uint8_t op, uint16_t value = 0, bool corrupt = false) {
 void advance(uint32_t us) { fakeUs += us; loop(); }
 int main() {
  setup(); check(Mouse.buttons == 0 && boardId == 0 && !armed, "Safe unpaired startup");
- send('?'); check(Serial.output.find("HWAC/1|1.5.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
+ send('?'); check(Serial.output.find("HWAC/1|1.6.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
  Serial.input.push_back('C'); loop(); check(Mouse.events.empty(), "Unframed noise never clicks");
- send('N', 1); check(!usbProductName.savedHwacName(), "USB name changes require a paired board");
+ send('N', 2); check(usbProductName.savedMode() == Hwac::UsbMode::Board, "USB mode changes require a paired board");
  send('P', 0x5678); send('Q', 0x1234); check(boardId == 0x12345678 && !armed, "Explicit pairing persists identity without arming");
  send('C', 5); check(Mouse.events.empty(), "Unarmed clicks rejected");
  send('F', 5); check(HID().reports.empty(), "Unarmed F24 rejected");
@@ -156,10 +156,10 @@ int main() {
  USBSetup productRequest = {0x80, GET_DESCRIPTOR, IPRODUCT, USB_STRING_DESCRIPTOR_TYPE};
  check(usbProductName.descriptor(productRequest) == 0, "Default USB product name comes from the board package");
  send('N', 1, true);
- send('N', 2);
- check(!usbProductName.savedHwacName(), "Bad USB name commands leave EEPROM unchanged");
+ send('N', 3);
+ check(usbProductName.savedMode() == Hwac::UsbMode::Board, "Bad USB mode commands leave EEPROM unchanged");
  send('N', 1);
- check(usbProductName.savedHwacName() && usbProductName.descriptor(productRequest) == 0 &&
+ check(usbProductName.savedMode() == Hwac::UsbMode::Input && usbProductName.descriptor(productRequest) == 0 &&
   Serial.output.find("USBNAME|1|0\r\n") != std::string::npos, "USB name push saves the preference for next USB power-up");
  Hwac::UsbProductName nextBoot;
  check(nextBoot.descriptor(productRequest) > 0 && usbControlResponse ==
@@ -175,6 +175,24 @@ int main() {
  Serial.output.clear();
  send('Z');
  check(Serial.output == "USBNAME|1|0\r\n", "USB name query reports saved and active modes");
+ Serial.output.clear();
+ send('N', 2);
+ check(Serial.output == "USBNAME|2|0\r\n" && usbProductName.activeMode() == Hwac::UsbMode::Board,
+  "Dedicated mouse mode waits for USB power-up");
+ Hwac::UsbProductName mouseBoot;
+ usbControlResponse.clear();
+ check(mouseBoot.activeMode() == Hwac::UsbMode::Mouse && mouseBoot.descriptor(productRequest) > 0 &&
+  usbControlResponse == std::vector<uint8_t>({30, 3, 'H', 0, 'W', 0, 'A', 0, 'C', 0, ' ', 0, 'U', 0,
+   'S', 0, 'B', 0, ' ', 0, 'M', 0, 'o', 0, 'u', 0, 's', 0, 'e', 0}),
+  "Mouse mode exposes the HWAC USB Mouse product string");
+ keys = HID().reports.size();
+ F24Keyboard separateKeyboard(mouseBoot.activeMode() == Hwac::UsbMode::Mouse);
+ separateKeyboard.setPressed(true);
+ check(HID_::latest != &HID() && HID_::latest->descriptor == HID().descriptor && HID_::latest->f24Down(),
+  "Mouse mode registers and sends F24 on a separate keyboard interface");
+ separateKeyboard.setPressed(false);
+ check(!HID_::latest->f24Down() && HID().reports.size() == keys && HID_::latest->reports.size() == 2,
+  "Independent keyboard release leaves the mouse interface alone");
  send('N', 0);
  Hwac::UsbProductName restored;
  check(restored.descriptor(productRequest) == 0, "Restore uses the original USB product name after power-up");

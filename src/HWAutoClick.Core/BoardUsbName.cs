@@ -1,18 +1,25 @@
 namespace HWAutoClick.Core;
 
-public sealed record BoardUsbName(bool Saved, bool Active)
-{
-    public const string HwacName = "HWAC USB Input";
-    public static readonly Command Read = new((byte)'Z');
-    public static Command Set(bool useHwacName) => new((byte)'N', (ushort)(useHwacName ? 1 : 0));
-    public static string Label(bool useHwacName) => useHwacName ? HwacName : "Original board name";
+public enum BoardUsbMode : ushort { Board, Input, Mouse }
 
-    public static BoardUsbName? Parse(string line) => line.Trim() switch
+public sealed record BoardUsbName(BoardUsbMode Saved, BoardUsbMode Active)
+{
+    public static readonly Command Read = new((byte)'Z');
+    public static Command Set(BoardUsbMode mode) => new((byte)'N', (ushort)mode);
+    public static string Label(BoardUsbMode mode) => mode switch
     {
-        "USBNAME|0|0" => new(false, false),
-        "USBNAME|0|1" => new(false, true),
-        "USBNAME|1|0" => new(true, false),
-        "USBNAME|1|1" => new(true, true),
-        _ => null
+        BoardUsbMode.Board => "the original board name",
+        BoardUsbMode.Input => "HWAC USB Input",
+        BoardUsbMode.Mouse => "HWAC USB Mouse",
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
     };
+
+    public static BoardUsbName? Parse(string line, bool supportsMouse = false)
+    {
+        var response = line.AsSpan().Trim();
+        char maximum = supportsMouse ? '2' : '1';
+        if (response.Length != 11 || !response.StartsWith("USBNAME|") || response[9] != '|' ||
+            response[8] < '0' || response[8] > maximum || response[10] < '0' || response[10] > maximum) return null;
+        return new((BoardUsbMode)(response[8] - '0'), (BoardUsbMode)(response[10] - '0'));
+    }
 }
