@@ -1,0 +1,298 @@
+<Window x:Class="HWAutoClick.Windows.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="HWAC" Style="{StaticResource {x:Type Window}}" Width="1080" Height="760" MinWidth="880" MinHeight="610"
+        WindowStartupLocation="CenterScreen" Closing="OnClosing" StateChanged="OnStateChanged">
+    <Window.Resources>
+        <Style TargetType="TabItem">
+            <Setter Property="Foreground" Value="{StaticResource Muted}"/>
+            <Setter Property="Padding" Value="16,9"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TabItem">
+                        <Border x:Name="Tab" Padding="{TemplateBinding Padding}" Background="Transparent"
+                                BorderBrush="Transparent" BorderThickness="0,0,0,2">
+                            <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Tab" Property="Background" Value="{StaticResource Panel}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Tab" Property="BorderBrush" Value="{StaticResource Accent}"/>
+                                <Setter Property="Foreground" Value="{StaticResource Text}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="TabScroll" TargetType="ScrollViewer">
+            <Setter Property="Padding" Value="0,16,12,2"/>
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto"/>
+        </Style>
+        <Style TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#E0EAF6"/>
+            <Setter Property="Foreground" Value="#192432"/>
+            <Setter Property="Padding" Value="8,10"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="24,18,24,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Style="{StaticResource Card}" Padding="16,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,12,0">
+                    <StackPanel Orientation="Horizontal">
+                        <Image Source="Assets/HWAC.ico" Width="28" Height="28" Margin="0,0,8,0"/>
+                        <TextBlock Text="HWAC" FontSize="28" FontWeight="SemiBold"/>
+                    </StackPanel>
+                    <TextBlock x:Name="ConnectionText" Text="Finding board…" Style="{StaticResource SupportingText}" AutomationProperties.LiveSetting="Polite"/>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <CheckBox x:Name="EnabledBox" Content="Enable mappings" Click="EnableClick" FontWeight="SemiBold"/>
+                    <Button Content="Emergency stop" ToolTip="Ctrl+Alt+F12" Style="{StaticResource StopButton}"
+                            Margin="0" Click="EmergencyClick"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <TabControl Grid.Row="1" Background="{StaticResource Canvas}" Foreground="{StaticResource Text}"
+                    BorderThickness="0" Padding="0">
+            <TabItem Header="_Mappings">
+                <ScrollViewer Style="{StaticResource TabScroll}">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Profiles" Style="{StaticResource SectionTitle}"/>
+                                <WrapPanel>
+                                    <ComboBox x:Name="Profiles" Width="170" DisplayMemberPath="Name" SelectionChanged="ProfileChanged"
+                                              AutomationProperties.Name="Active profile"/>
+                                    <TextBox x:Name="ProfileName" Width="160" ToolTip="Profile name"
+                                             AutomationProperties.Name="Profile name"/>
+                                    <Button Content="Rename" Click="RenameClick"/>
+                                    <Button Content="New profile" Click="NewProfileClick"/>
+                                    <Button Content="Delete profile" Click="DeleteProfileClick"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Input bindings" Style="{StaticResource SectionTitle}"/>
+                                <DataGrid x:Name="Bindings" AutoGenerateColumns="False" CanUserAddRows="False"
+                                          CanUserDeleteRows="False" SelectionMode="Single" Height="235" RowHeight="32"
+                                          Background="#F1F5FC" Foreground="#162034" HeadersVisibility="Column"
+                                          RowBackground="#F1F5FC" AlternatingRowBackground="#EAF0FA" GridLinesVisibility="Horizontal"
+                                          HorizontalGridLinesBrush="#D4DFEE" BorderThickness="0">
+                                    <DataGrid.Columns>
+                                        <DataGridCheckBoxColumn Header="On" Binding="{Binding Enabled}" Width="42">
+                                            <DataGridCheckBoxColumn.ElementStyle>
+                                                <Style TargetType="CheckBox">
+                                                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                                                    <Setter Property="VerticalAlignment" Value="Center"/>
+                                                    <Setter Property="IsHitTestVisible" Value="False"/>
+                                                    <Setter Property="Focusable" Value="False"/>
+                                                </Style>
+                                            </DataGridCheckBoxColumn.ElementStyle>
+                                        </DataGridCheckBoxColumn>
+                                        <DataGridComboBoxColumn x:Name="KeyColumn" Header="Trigger" SelectedValueBinding="{Binding Trigger}"
+                                                                SelectedValuePath="Code" DisplayMemberPath="Name" Width="*" MinWidth="120"/>
+                                        <DataGridComboBoxColumn x:Name="ActionColumn" Header="Action" SelectedValueBinding="{Binding Action}"
+                                                                SelectedValuePath="Value" DisplayMemberPath="Name" Width="1.4*" MinWidth="160"/>
+                                        <DataGridTextColumn Header="CPS" Binding="{Binding RepeatCps, StringFormat=0.###}" Width="59"/>
+                                        <DataGridTextColumn Header="Random ±ms" Binding="{Binding RepeatJitterMs, StringFormat=0.###}" Width="102"/>
+                                        <DataGridTextColumn Header="Min delay (ms)" Binding="{Binding MinIntervalMs, StringFormat=0.###}" Width="102"/>
+                                        <DataGridTextColumn Header="Max delay (ms)" Binding="{Binding MaxIntervalMs, StringFormat=0.###}" Width="102"/>
+                                    </DataGrid.Columns>
+                                </DataGrid>
+                                <WrapPanel Margin="0,8,0,0">
+                                    <Button Content="Add binding" Click="AddBindingClick"/>
+                                    <Button Content="Remove selected" Click="RemoveBindingClick"/>
+                                    <Button x:Name="RecordButton" Content="Record trigger" Click="RecordClick"
+                                            ToolTip="Record a keyboard key, mouse button, wheel direction, or supported Logitech HID trigger."/>
+                                    <Button x:Name="HidRecordButton" Content="Capture HID trigger" Click="HidCaptureClick"
+                                            ToolTip="Capture a supported Logitech HID button and bind it to the selected row or a new binding."/>
+                                    <Button Content="Input monitor" Click="InputMonitorClick"/>
+                                    <Button Content="Edit macro" Click="MacroClick"
+                                            ToolTip="Edit the selected binding's sequence or create a macro when no row is selected."/>
+                                    <Button Content="Add timing variation" Click="AddTimingVariationClick"
+                                            ToolTip="Give the selected fixed-delay repeat binding a delay range of up to ±10%."/>
+                                    <Label Target="{Binding ElementName=DurationBox}" Content="Click duration (ms)"
+                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,2,0"/>
+                                    <TextBox x:Name="DurationBox" Width="62"/>
+                                    <Label Target="{Binding ElementName=DurationVariationBox}" Content="Hold variation (±ms)"
+                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,2,0"/>
+                                    <TextBox x:Name="DurationVariationBox" Width="62"
+                                             ToolTip="Vary how long the mouse button stays down on each click. Enter 0 for a fixed hold."/>
+                                    <CheckBox x:Name="WiggleBox" Content="Cursor wiggle (firmware 1.4.0+)"
+                                              ToolTip="Move one HID count right and back before each hardware click. Apply to save."/>
+                                </WrapPanel>
+                                <TextBlock Style="{StaticResource SupportingText}"
+                                           Text="Repeat delays are measured from press to press. The minimum delay must allow the longest click hold plus 1 ms for release."/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="_Pull-down">
+                <ScrollViewer Style="{StaticResource TabScroll}">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Manual settings" Style="{StaticResource SectionTitle}"/>
+                                <WrapPanel>
+                                    <CheckBox x:Name="PullEnabledBox" Content="Arm pull-down"/>
+                                    <Label Target="{Binding ElementName=PullHotkey}" Content="Toggle key"
+                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="PullHotkey" Width="140" DisplayMemberPath="Name" SelectedValuePath="Code"/>
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Label Target="{Binding ElementName=PullSpeed}" Content="Speed (HID counts/s)"
+                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="PullSpeed" TextChanged="PullManualChanged" Width="70" ToolTip="1–1000 counts per second"/>
+                                    <Label Target="{Binding ElementName=PullVariation}" Content="Speed variation (%)"
+                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="PullVariation" TextChanged="PullManualChanged" Width="60" ToolTip="0–50; 0 gives fixed speed."/>
+                                    <Label Target="{Binding ElementName=PullAngle}" Content="Angle variation (°)"
+                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="PullAngle" TextChanged="PullManualChanged" Width="60" ToolTip="0–15; 0 gives straight downward motion."/>
+                                </WrapPanel>
+                                <TextBlock x:Name="PullStatus" Style="{StaticResource SupportingText}"/>
+                                <TextBlock Style="{StaticResource SupportingText}"
+                                           Text="Hold left and right on the same physical mouse to move down. Release either button to stop."/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Presets" Style="{StaticResource SectionTitle}"/>
+                                <TextBlock Style="{StaticResource SupportingText}" Text="Select a preset to use it, or store the current manual values in a preset."/>
+                                <UniformGrid x:Name="PullPresetGrid" Rows="2" Columns="6" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="_Board &amp; F24">
+                <ScrollViewer Style="{StaticResource TabScroll}">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Board connection" Style="{StaticResource SectionTitle}"/>
+                                <WrapPanel>
+                                    <ComboBox x:Name="Ports" DisplayMemberPath="Display" Width="320" AutomationProperties.Name="Board COM port"/>
+                                    <Button Content="Connect / pair selected" Click="ConnectClick"/>
+                                    <Button Content="Disconnect" Click="DisconnectClick"/>
+                                    <Button Content="Refresh devices" Click="RefreshClick"/>
+                                </WrapPanel>
+                                <WrapPanel Margin="0,5,0,0">
+                                    <Button Content="Test left click" Click="TestLeftClick"/>
+                                    <Button Content="Test right click" Click="TestRightClick"/>
+                                    <Button Content="Firmware setup" Click="FirmwareClick"/>
+                                    <Button x:Name="BoardLedButton" Content="Board LEDs…" Click="BoardLedsClick" IsEnabled="False"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="LedStatus" Style="{StaticResource SupportingText}"/>
+                                <WrapPanel Margin="0,8,0,0">
+                                    <Button x:Name="UsbMouseButton" Content="Use HWAC USB Mouse" Click="UsbNameClick" IsEnabled="False"
+                                            ToolTip="Use a dedicated mouse interface. Firmware 1.6.1 or newer adds standard Boot Mouse support."/>
+                                    <Button x:Name="UsbNameButton" Content="Use HWAC USB Input" Click="UsbNameClick" IsEnabled="False"/>
+                                    <Button x:Name="UsbDefaultButton" Content="Restore board default" Click="UsbNameClick" IsEnabled="False"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="UsbNameStatus" Style="{StaticResource SupportingText}"/>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="F24 key helper" Style="{StaticResource SectionTitle}"/>
+                                <WrapPanel>
+                                    <ComboBox x:Name="F24Mode" SelectedIndex="0" Width="230" AutomationProperties.Name="F24 output">
+                                        <ComboBoxItem Content="Software (no board needed)"/>
+                                        <ComboBoxItem Content="Board (firmware 1.2.0+)"/>
+                                    </ComboBox>
+                                    <Button Content="Send F24 now" Click="TestF24Click"/>
+                                    <Button Content="Send in 5 seconds" Click="ScheduleF24Click"/>
+                                    <Button Content="Cancel" Click="CancelF24Click"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="F24Status" Style="{StaticResource SupportingText}"
+                                           Text="To record in G HUB, schedule F24 and start a No Repeat macro recording."/>
+                                <TextBlock x:Name="F24BoardStatus" Style="{StaticResource SupportingText}"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem Header="_Settings">
+                <ScrollViewer Style="{StaticResource TabScroll}">
+                    <StackPanel>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Startup and connection" Style="{StaticResource SectionTitle}"/>
+                                <WrapPanel>
+                                    <CheckBox x:Name="AutoBox" Content="Automatically reconnect"/>
+                                    <CheckBox x:Name="StartupBox" Content="Start with Windows"/>
+                                    <CheckBox x:Name="MinimizedBox" Content="Start minimized"/>
+                                    <CheckBox x:Name="TrayBox" Content="Minimize to tray"/>
+                                </WrapPanel>
+                                <WrapPanel>
+                                    <Label Target="{Binding ElementName=DelayBox}" Content="Logon delay (seconds)"
+                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="DelayBox" Width="70"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Configuration" Style="{StaticResource SectionTitle}"/>
+                                <WrapPanel>
+                                    <Button Content="Import" Click="ImportClick"/>
+                                    <Button Content="Export" Click="ExportClick"/>
+                                    <Button Content="Restore defaults" Click="DefaultsClick"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+                        <Border Style="{StaticResource Card}">
+                            <StackPanel>
+                                <TextBlock Text="Diagnostics" Style="{StaticResource SectionTitle}"/>
+                                <WrapPanel>
+                                    <Button Content="Input monitor" Click="InputMonitorClick"/>
+                                    <Button Content="Diagnostics" Click="DiagnosticsClick"/>
+                                    <Button Content="CPS test" Click="CpsTestClick"/>
+                                    <CheckBox x:Name="DebugBox" Content="Latency logging" Margin="8,8,0,8"/>
+                                </WrapPanel>
+                                <TextBlock x:Name="LiveText" Style="{StaticResource SupportingText}"/>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+        </TabControl>
+
+        <Border Grid.Row="2" BorderBrush="{StaticResource PanelBorder}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="Notice" Foreground="{StaticResource Warning}" Margin="0,0,16,0" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Button Content="Exit application" Click="ExitClick"/>
+                    <Button Content="Apply &amp; save" Click="SaveClick" Style="{StaticResource PrimaryButton}" Margin="0,4,0,4"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

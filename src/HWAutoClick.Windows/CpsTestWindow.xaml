@@ -1,0 +1,46 @@
+<Window x:Class="HWAutoClick.Windows.CpsTestWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:ClassModifier="internal"
+        Title="HWAC · CPS test" Width="680" Height="440" MinWidth="520" MinHeight="390"
+        WindowStartupLocation="CenterOwner" Style="{StaticResource {x:Type Window}}">
+    <Grid Margin="24">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <TextBlock Text="Click speed test" Style="{StaticResource SectionTitle}"/>
+            <TextBlock Style="{StaticResource SupportingText}" Text="Measures mouse presses delivered to this window, including board output. Keep the pointer inside the test area."/>
+        </StackPanel>
+        <WrapPanel Grid.Row="1" Margin="0,8,0,10">
+            <Label Content="_Duration" Target="{Binding ElementName=Duration}" VerticalAlignment="Center" Foreground="{StaticResource Text}"/>
+            <ComboBox x:Name="Duration" Width="120" SelectedIndex="1">
+                <ComboBoxItem Content="5 seconds" Tag="5"/>
+                <ComboBoxItem Content="10 seconds" Tag="10"/>
+                <ComboBoxItem Content="30 seconds" Tag="30"/>
+                <ComboBoxItem Content="60 seconds" Tag="60"/>
+            </ComboBox>
+            <Label Content="_Button" Target="{Binding ElementName=TestButton}" VerticalAlignment="Center" Foreground="{StaticResource Text}"/>
+            <ComboBox x:Name="TestButton" Width="98" SelectedIndex="0">
+                <ComboBoxItem Content="Left"/>
+                <ComboBoxItem Content="Right"/>
+                <ComboBoxItem Content="Middle"/>
+                <ComboBoxItem Content="X1"/>
+                <ComboBoxItem Content="X2"/>
+            </ComboBox>
+            <Button x:Name="ArmButton" Content="Start test" Click="ArmClick" Style="{StaticResource PrimaryButton}"/>
+            <Button x:Name="CopyButton" Content="Copy result" Click="CopyClick" IsEnabled="False"/>
+        </WrapPanel>
+        <Border Grid.Row="2" Background="{StaticResource Panel}" BorderBrush="{StaticResource Accent}" BorderThickness="1"
+                CornerRadius="8" Cursor="Cross" PreviewMouseDown="ClickTarget">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock x:Name="TargetText" Text="Click Start test to arm" FontSize="23" HorizontalAlignment="Center"/>
+                <TextBlock x:Name="Summary" Margin="0,8,0,0" Foreground="{StaticResource Muted}" HorizontalAlignment="Center"/>
+            </StackPanel>
+        </Border>
+        <TextBlock Grid.Row="3" x:Name="Status" Margin="0,10,0,0" Foreground="{StaticResource Accent}" AutomationProperties.LiveSetting="Polite"/>
+    </Grid>
+</Window>

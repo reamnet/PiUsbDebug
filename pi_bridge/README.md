@@ -1,0 +1,82 @@
+# HWAC Mouse Bridge for Raspberry Pi 4
+
+```text
+USB mouse or receiver ── USB-A ──> Raspberry Pi 4 ── USB-C data ──> Windows desktop
+                                      │
+                                   Ethernet
+                                      │
+                               SSH settings tunnel
+```
+
+The Pi forwards relative movement, five buttons, and vertical scrolling in the default profile. The extended USB profile adds three more buttons and horizontal scrolling. The settings page can enable a held repeat click with configurable button hold and repeat intervals, and pull-down while both physical main buttons are held. Automation starts off. The Pi runs these functions locally, so the Windows HWAC app is unnecessary for this mode. The bridge exposes its own standard HID mouse identity. Logitech G HUB, live DPI control, proprietary HID reports, and Windows keyboard triggers are outside this version. If the mouse supports onboard DPI profiles, set one with the mouse plugged directly into Windows before moving the receiver to the Pi.
+
+## Set up the Pi
+
+1. Install Raspberry Pi OS on a Pi 4. Enable SSH with an account you can log into over your wired network. Verify you can SSH in before changing the USB configuration.
+2. Use a known-good USB-C data cable. Confirm the downstream port can supply the Pi's required 5 V power and carry USB data. A typical desktop port may supply too little current. Use a properly powered data connection when needed and check for undervoltage on the Pi. Keep a second mouse attached directly to the desktop for initial testing.
+3. Add the following under the applicable `[all]` section of `/boot/firmware/config.txt` on current Raspberry Pi OS, then reboot.
+
+   ```ini
+   dtoverlay=dwc2,dr_mode=peripheral
+   ```
+
+4. On the Pi, plug the receiver into USB-A. In the `v3` checkout, install the event-device bindings and check that the USB device controller and receiver are present.
+
+   ```bash
+   sudo apt update
+   sudo apt install python3-evdev
+   ls /sys/class/udc
+   ls /dev/input/by-id/*-event-mouse /dev/input/by-path/*-event-mouse
+   ```
+
+5. Start the USB gadget. The example VID/PID is the Linux gadget test identity for local prototyping. Use IDs assigned to you for distribution. The script uses a fresh bridge identity and Windows may label it **HID-compliant mouse**.
+
+   ```bash
+   sudo bash pi_bridge/gadget.sh start 0x1d6b 0x0104
+   ```
+
+6. Give the trusted Pi login account access to the mouse event device and the new HID gadget. The `input` group can read input devices on the Pi. Log back in over SSH after adding the group. Use the gadget node printed in step 5 if it differs from `/dev/hidg0`.
+
+   ```bash
+   sudo usermod -aG input "$USER"
+   sudo chown "$USER" /dev/hidg0
+   ```
+
+7. From the checkout on the Pi, launch the bridge as your regular user. It keeps settings in `~/.config/hwac-pi/settings.json`. Leave it running during the test.
+
+   ```bash
+   python3 -m pi_bridge.service
+   ```
+
+## Configure it from Windows
+
+From PowerShell, use the Pi login and Ethernet hostname or IP address. Leave this connection open and visit **http://127.0.0.1:8765** in your Windows browser.
+
+```powershell
+ssh -N -L 8765:127.0.0.1:8765 your-pi-user@your-pi-address
+```
+
+The settings server listens on the Pi's loopback interface. SSH authenticates and encrypts the network connection, and the page changes settings without placing a control port on the LAN. Select the receiver, then choose **Apply settings**. Check movement, normal clicks, wheel scrolling, and side buttons in Windows before enabling automation.
+
+To test repeat, enable it with **Side** as the trigger and **Left** as the output. The defaults request 40–60 ms holds and 110–160 ms between the start of successive clicks. Enable **Keep the trigger press on the Pi** to keep that physical button from reaching Windows while repeat is enabled. To test pull-down, enable it and hold both physical main buttons. Applying settings or reconnecting cancels active automation until a fresh physical trigger.
+
+Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
+
+## Replace the USB descriptor after an update
+
+If Windows reports Device Manager Code 10 and says the HID Report Descriptor failed validation, stop the Python service with Ctrl+C, then update and rebind the gadget from the Pi checkout. Rebinding disconnects and reconnects the USB function, so the desktop can read the updated descriptor without a Pi reboot.
+
+```bash
+cd ~/HWAutoClick
+git pull --ff-only origin v3
+sudo bash pi_bridge/gadget.sh stop
+sudo bash pi_bridge/gadget.sh start 0x1d6b 0x0104
+sudo chown "$USER" /dev/hidg0
+python3 -m pi_bridge.service
+```
+
+Use the gadget node reported by the start command if it differs from `/dev/hidg0`. Start with the standard profile and confirm Windows sees a working mouse. If you need the extra buttons as desktop output or horizontal scrolling, stop the service and gadget again, add `--extended` to the gadget start command, and relaunch the service. Either profile can use the extra physical buttons as local triggers. If Code 10 persists, compare the active bytes with `sudo od -An -tx1 /sys/kernel/config/usb_gadget/hwac_mouse/functions/hid.usb0/report_desc`.
+
+## Validation
+
+From the repository root, run `python3 -m unittest pi_bridge.test_bridge` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, and settings. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.

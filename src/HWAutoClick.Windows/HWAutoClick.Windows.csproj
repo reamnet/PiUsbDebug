@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>disable</ImplicitUsings><PlatformTarget>x64</PlatformTarget><AssemblyName>HWAC</AssemblyName>
+    <Product>HWAC</Product><Title>HWAC</Title><ApplicationIcon>Assets/HWAC.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+  </PropertyGroup>
+  <ItemGroup><ProjectReference Include="../HWAutoClick.Core/HWAutoClick.Core.csproj" /><PackageReference Include="System.IO.Ports" Version="10.0.0" /></ItemGroup>
+  <ItemGroup><Resource Include="Assets/HWAC.ico" /></ItemGroup>
+  <ItemGroup><Using Include="System" /><Using Include="System.IO" /><Using Include="System.Linq" /><Using Include="System.Collections.Generic" /><Using Include="System.Threading" /><Using Include="System.Threading.Tasks" /></ItemGroup>
+  <ItemGroup Condition="'$(InstallerPayload)' != ''">
+    <EmbeddedResource Include="$(InstallerPayload)" LogicalName="HWAutoClick.Payload.zip" />
+  </ItemGroup>
+</Project>
