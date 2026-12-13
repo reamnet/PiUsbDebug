@@ -5,6 +5,7 @@ import errno
 import os
 from pathlib import Path
 import select
+import signal
 import struct
 import subprocess
 import threading
@@ -42,18 +43,39 @@ def supported_control(request_type, request, value, index):
     return False
 
 
-def read_out(fd, length):
-    started = time.monotonic()
-    end = started + 0.5
-    while (now := time.monotonic()) < end:
-        try:
-            return os.read(fd, length)
-        except BlockingIOError:
-            # GadgetFS does not advertise EPOLLIN for pending OUT data. Read
-            # promptly while Windows can still replace the finished SETUP.
-            interval = 0.00005 if now - started < 0.004 else 0.001
-            time.sleep(min(end - now, interval))
+def control_read_timed_out(_signal, _frame):
     raise TimeoutError("Windows did not finish the USB control OUT transfer.")
+
+
+def read_out(fd, length):
+    try:
+        return os.read(fd, length)
+    except BlockingIOError:
+        # GadgetFS does not expose pending OUT data via poll. Let its read
+        # wait queue wake the EP0 thread immediately on transfer completion.
+        pass
+
+    previous_handler = signal.signal(signal.SIGALRM, control_read_timed_out)
+    try:
+        os.set_blocking(fd, True)
+        signal.setitimer(signal.ITIMER_REAL, 0.5)
+        data = os.read(fd, length)
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        os.set_blocking(fd, False)
+        signal.signal(signal.SIGALRM, previous_handler)
+
+    # A replacement SETUP can arrive while GadgetFS is in its blocking read.
+    # In event mode a zero-length read returns EINVAL without consuming events.
+    # A pending cancellation returns EIDRM instead, so never forward those bytes.
+    try:
+        os.read(fd, 0)
+    except OSError as error:
+        if error.errno != errno.EINVAL:
+            raise
+    else:
+        raise OSError(errno.EIDRM, "GadgetFS did not return to event mode after the control read.")
+    return data
 
 
 def setup_details(setup):
@@ -202,14 +224,20 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds, trace=F
                 endpoints.append(ep)
                 write_exact(ep, struct.pack("=I", 1) + endpoint)
             os.read(ep0, 0)
-            for interface, ep in zip(layout, endpoints):
-                endpoint = interface["endpoint"]
-                counts = report_counts.setdefault(endpoint[2], [0, 0])
-                thread = threading.Thread(
-                    target=relay_interrupt, args=(usb, endpoint, ep, stop, counts, trace), daemon=True,
-                )
-                thread.start()
-                threads.append(thread)
+            # The timer interrupts only the main EP0 reader. New threads
+            # inherit this blocked mask for SIGALRM.
+            previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+            try:
+                for interface, ep in zip(layout, endpoints):
+                    endpoint = interface["endpoint"]
+                    counts = report_counts.setdefault(endpoint[2], [0, 0])
+                    thread = threading.Thread(
+                        target=relay_interrupt, args=(usb, endpoint, ep, stop, counts, trace), daemon=True,
+                    )
+                    thread.start()
+                    threads.append(thread)
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
             print("Windows configured the receiver; forwarding interrupt input on 81, 82 and 83.", flush=True)
         if stop.is_set():
             raise OSError("An interrupt relay stopped. See the endpoint error above.")

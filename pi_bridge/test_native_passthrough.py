@@ -1,4 +1,6 @@
 import errno
+import os
+import signal
 from contextlib import redirect_stdout
 from io import StringIO
 from pathlib import Path
@@ -75,16 +77,41 @@ class NativePassthroughTests(unittest.TestCase):
             native.forward_control(usb, 9, (0x21, 0x09, 0x0210, 2, 20))
         usb.control.assert_called_once_with(0x21, 0x09, 0x0210, 2, payload)
 
-    def test_control_out_retries_read_without_waiting_for_epollin(self):
+    def test_control_out_waits_on_the_kernel_and_preserves_the_next_event(self):
         with (
-            patch.object(native.os, "read", side_effect=(BlockingIOError(), b"report")),
-            patch.object(native.time, "sleep") as wait,
-            patch.object(native.select, "select") as poll,
+            patch.object(native.os, "read", side_effect=(
+                BlockingIOError(), b"report", OSError(errno.EINVAL, "GadgetFS event mode"),
+            )) as read,
+            patch.object(native.os, "set_blocking") as blocking,
+            patch.object(native.signal, "setitimer") as timer,
         ):
             self.assertEqual(native.read_out(9, 6), b"report")
-        self.assertEqual(wait.call_count, 1)
-        self.assertEqual(wait.call_args.args[0], 0.00005)
-        poll.assert_not_called()
+        self.assertEqual([call.args for call in read.call_args_list], [(9, 6), (9, 6), (9, 0)])
+        self.assertEqual([call.args for call in blocking.call_args_list], [(9, True), (9, False)])
+        self.assertEqual([call.args for call in timer.call_args_list], [(signal.ITIMER_REAL, 0.5), (signal.ITIMER_REAL, 0)])
+
+    def test_control_out_discards_bytes_if_replaced_while_waiting(self):
+        with (
+            patch.object(native.os, "read", side_effect=(
+                BlockingIOError(), b"unverified", OSError(errno.EIDRM, "Replaced SETUP"),
+            )),
+            patch.object(native.os, "set_blocking"),
+        ):
+            with self.assertRaises(OSError) as caught:
+                native.read_out(9, 10)
+        self.assertEqual(caught.exception.errno, errno.EIDRM)
+
+    def test_control_out_timeout_interrupts_kernel_read_and_restores_nonblocking_fd(self):
+        fd, writer = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        previous_handler = signal.getsignal(signal.SIGALRM)
+        try:
+            with self.assertRaisesRegex(TimeoutError, "control OUT transfer"):
+                native.read_out(fd, 7)
+            self.assertFalse(os.get_blocking(fd))
+            self.assertEqual(signal.getsignal(signal.SIGALRM), previous_handler)
+        finally:
+            os.close(fd)
+            os.close(writer)
 
     def test_trace_reports_an_accepted_hidpp_write_and_forwarded_reply_without_payloads(self):
         usb = Mock()
