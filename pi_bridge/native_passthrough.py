@@ -1,0 +1,208 @@
+"""Experimental unmodified report forwarding for the physical C547 receiver."""
+
+import argparse
+import errno
+import os
+from pathlib import Path
+import select
+import struct
+import subprocess
+import threading
+import time
+
+from .gadgetfs_probe import (
+    EVENT, GADGETFS_CONTROL_LIMIT, SETUP, receiver_layout, selected_receiver, stall, write_exact,
+)
+from .receiver_info import attribute
+from .usb_receiver import ReceiverUSB, USBError
+
+
+def configuration_blob(descriptors):
+    config = bytearray(descriptors[18:])
+    # GadgetFS refuses configurations advertising remote wake. The first
+    # passthrough test uses the receiver's original full-speed endpoints.
+    config[7] &= ~0x20
+    return struct.pack("=I", 0) + config + descriptors[:18]
+
+
+def supported_control(request_type, request, value, index):
+    if request_type == 0x80 and request == 6:
+        return value >> 8 == 3  # Read the physical device's USB strings.
+    if index not in (0, 1, 2):
+        return False
+    if request_type == 0x81:
+        return request == 0x0A or (request == 6 and value >> 8 in (0x21, 0x22, 0x23))
+    if request_type == 0xA1:
+        return request in (0x01, 0x02, 0x03)  # HID GET_REPORT, GET_IDLE, GET_PROTOCOL.
+    if request_type == 0x21:
+        return request in (0x09, 0x0A, 0x0B)  # Corresponding HID SET requests.
+    return False
+
+
+def read_out(fd, length):
+    end = time.monotonic() + 0.5
+    while (remaining := end - time.monotonic()) > 0:
+        try:
+            return os.read(fd, length)
+        except BlockingIOError:
+            select.select([fd], [], [], remaining)
+    raise TimeoutError("Windows did not finish the USB control OUT transfer.")
+
+
+def forward_control(usb, fd, setup):
+    request_type, request, value, index, length = setup
+    incoming = bool(request_type & 0x80)
+    if request_type == 0x01 and request == 0x0B and index < 3 and value == 0 and length == 0:
+        os.read(fd, 0)  # The validated receiver configuration has only alternate setting zero.
+        return
+    if length > GADGETFS_CONTROL_LIMIT or not supported_control(request_type, request, value, index):
+        print(f"Unforwarded setup {request_type:02x}/{request:02x}, value {value:04x}, interface {index}, {length} bytes.", flush=True)
+        if length and not incoming:
+            read_out(fd, length)
+        else:
+            stall(fd, incoming, length)
+        return
+
+    # For OUT transfers that carry data, GadgetFS receives the payload before
+    # relaying the result to userspace and cannot propagate an upstream stall.
+    if incoming:
+        data = length
+    else:
+        data = read_out(fd, length) if length else b""
+        if len(data) != length:
+            raise ValueError("Windows sent an incomplete USB control payload.")
+    try:
+        reply = usb.control(request_type, request, value, index, data)
+    except USBError as error:
+        print(f"{error} Setup {request_type:02x}/{request:02x}, value {value:04x}, interface {index}.", flush=True)
+        if incoming or not length:
+            stall(fd, incoming, length)
+        return
+    if incoming:
+        write_exact(fd, reply)
+        if request_type == 0x81 and request == 6 and value >> 8 == 0x22:
+            print(f"Forwarded the physical receiver's HID report descriptor for interface {index}.", flush=True)
+    elif not length:
+        os.read(fd, 0)
+
+
+def relay_interrupt(usb, endpoint, fd, stop):
+    address = endpoint[2]
+    packet_size = int.from_bytes(endpoint[4:6], "little")
+    try:
+        while not stop.is_set():
+            report = usb.interrupt_in(address, packet_size)
+            if report is not None and not stop.is_set():
+                write_exact(fd, report)
+    except (OSError, USBError) as error:
+        if not stop.is_set():
+            print(f"Endpoint {address:02x} stopped: {error}", flush=True)
+            stop.set()
+
+
+def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds):
+    stop = threading.Event()
+    ep0 = os.open(gadgetfs / controller, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+    endpoints = []
+    threads = []
+    try:
+        write_exact(ep0, configuration_blob(descriptors))
+        print(f"Native receiver experiment active for {seconds:g} seconds. Ctrl+C stops it.", flush=True)
+        deadline = time.monotonic() + seconds
+        while not stop.is_set() and (remaining := deadline - time.monotonic()) > 0:
+            if not select.select([ep0], [], [], min(remaining, 0.1))[0]:
+                continue
+            try:
+                data, kind = EVENT.unpack(os.read(ep0, EVENT.size))
+                if kind == 2:  # DISCONNECT
+                    print("Desktop USB disconnected. Stopping the experiment.", flush=True)
+                    break
+                if kind != 3:  # SETUP
+                    continue
+                setup = SETUP.unpack(data)
+                if setup[:2] == (0, 9):  # SET_CONFIGURATION
+                    if not endpoints and setup[2] == 0:
+                        os.read(ep0, 0)
+                        continue
+                    if endpoints or setup[2] != descriptors[23]:
+                        os.read(ep0, 0)
+                        print("Desktop changed USB configuration. Restart the experiment to reconnect.", flush=True)
+                        break
+                    for interface in layout:
+                        endpoint = interface["endpoint"]
+                        node = gadgetfs / f"ep{endpoint[2] & 0x0f}in"
+                        ep = os.open(node, os.O_RDWR | os.O_CLOEXEC)
+                        endpoints.append(ep)
+                        write_exact(ep, struct.pack("=I", 1) + endpoint)
+                    os.read(ep0, 0)
+                    for interface, ep in zip(layout, endpoints):
+                        thread = threading.Thread(
+                            target=relay_interrupt, args=(usb, interface["endpoint"], ep, stop), daemon=True,
+                        )
+                        thread.start()
+                        threads.append(thread)
+                    print("Windows configured the receiver; forwarding interrupt input on 81, 82 and 83.", flush=True)
+                else:
+                    forward_control(usb, ep0, setup)
+            except OSError as error:
+                if error.errno in (errno.EAGAIN, errno.EIDRM):
+                    continue
+                raise
+        if stop.is_set():
+            raise OSError("An interrupt relay stopped. See the endpoint error above.")
+        if not threads:
+            raise ValueError("Windows never selected the receiver configuration.")
+    finally:
+        stop.set()
+        # Unbind before joining so a pending USB gadget endpoint write can finish.
+        os.close(ep0)
+        for thread in threads:
+            thread.join(timeout=2)
+        for fd in endpoints:
+            os.close(fd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=Path.home() / ".config/hwac-pi/settings.json")
+    parser.add_argument("--gadgetfs", type=Path, default=Path("/run/hwac-gadgetfs"))
+    parser.add_argument("--seconds", type=int, choices=range(5, 181), metavar="5-180", default=90)
+    parser.add_argument("--connect", action="store_true", help="Claim the receiver and attach it to Windows through GadgetFS")
+    args = parser.parse_args()
+    try:
+        device = selected_receiver(args.config)
+        descriptors = (device / "descriptors").read_bytes()
+        layout = receiver_layout(descriptors)
+        if any(item["report_length"] > GADGETFS_CONTROL_LIMIT for item in layout):
+            raise ValueError("A receiver report descriptor exceeds GadgetFS's control transfer limit.")
+        controllers = list(Path("/sys/class/udc").iterdir())
+        if len(controllers) != 1:
+            raise ValueError("Expected one USB device controller.")
+        if args.connect:
+            active = Path("/sys/kernel/config/usb_gadget/hwac_mouse/UDC")
+            if active.exists() and active.read_text().strip():
+                raise ValueError("Stop the regular HWAC gadget before connecting the native receiver.")
+            mounted = subprocess.check_output(
+                ["findmnt", "-n", "-o", "FSTYPE", "--mountpoint", str(args.gadgetfs)], text=True
+            ).strip()
+            if mounted != "gadgetfs":
+                raise ValueError("Mount GadgetFS at the specified path first.")
+        with ReceiverUSB(int(attribute(device / "busnum")), int(attribute(device / "devnum"))) as usb:
+            # Verify the still-connected device before claiming its interfaces.
+            if usb.control(0x80, 6, 0x0100, 0, 18) != descriptors[:18]:
+                raise ValueError("The receiver changed during discovery. Reconnect it and retry.")
+            if not args.connect:
+                print("Physical C547 receiver and its three interface descriptors verified. No interfaces claimed.")
+                return 0
+            usb.claim(range(3))
+            passthrough(args.gadgetfs, controllers[0].name, descriptors, layout, usb, args.seconds)
+    except KeyboardInterrupt:
+        return 0
+    except (OSError, USBError, ValueError, struct.error, subprocess.CalledProcessError) as error:
+        print(f"Native passthrough stopped: {error}", flush=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,86 @@
+from pathlib import Path
+import tempfile
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+from . import native_passthrough as native
+from .gadgetfs_probe import make_probe_configuration, receiver_layout
+
+ENDPOINTS = [bytes((7, 5, address, 3, size, 0, 1)) for address, size in zip((0x81, 0x82, 0x83), (8, 8, 32))]
+GENERIC_PROBE, _ = make_probe_configuration(ENDPOINTS, 54)
+
+
+def receiver_descriptors():
+    device = bytearray(GENERIC_PROBE[-18:])
+    device[8:12] = bytes.fromhex("6d 04 47 c5")
+    configuration = bytearray(GENERIC_PROBE[4:-18])
+    configuration[7] = 0xA0
+    return bytes(device + configuration)
+
+
+class NativePassthroughTests(unittest.TestCase):
+    def test_gadget_configuration_keeps_the_attached_receivers_device_and_endpoint_descriptors(self):
+        actual = receiver_descriptors()
+        result = native.configuration_blob(actual)
+        self.assertEqual(result[-18:], actual[:18])
+        self.assertEqual(result[:4], bytes(4))
+        self.assertEqual(result[11], 0x80)
+        self.assertEqual(result[12:-18], actual[26:])
+        self.assertEqual([item["endpoint"] for item in receiver_layout(actual)], ENDPOINTS)
+
+    def test_control_payload_and_get_report_reply_are_relayed_verbatim(self):
+        usb = Mock()
+        payload = bytes.fromhex("11 01 0c 10") + bytes(16)
+        with patch.object(native.os, "read", return_value=payload):
+            native.forward_control(usb, 9, (0x21, 0x09, 0x0211, 2, 20))
+        usb.control.assert_called_once_with(0x21, 0x09, 0x0211, 2, payload)
+        usb.reset_mock()
+        usb.control.return_value = payload
+        with patch.object(native, "write_exact") as write:
+            native.forward_control(usb, 9, (0xA1, 0x01, 0x0311, 2, 20))
+        usb.control.assert_called_once_with(0xA1, 0x01, 0x0311, 2, 20)
+        write.assert_called_once_with(9, payload)
+
+    def test_standard_device_writes_are_not_forwarded(self):
+        usb = Mock()
+        with patch.object(native, "stall") as stall:
+            native.forward_control(usb, 9, (0x00, 0x05, 0, 0, 0))
+        usb.control.assert_not_called()
+        stall.assert_called_once_with(9, False, 0)
+
+    def test_interrupt_relay_preserves_payload_and_stops_cleanly(self):
+        usb = Mock()
+        usb.interrupt_in.side_effect = (None, b"\x01\x02\x03")
+        stop = threading.Event()
+        with patch.object(native, "write_exact", side_effect=lambda *_: stop.set()) as write:
+            native.relay_interrupt(usb, ENDPOINTS[0], 9, stop)
+        self.assertEqual([call.args for call in usb.interrupt_in.call_args_list], [(0x81, 8), (0x81, 8)])
+        write.assert_called_once_with(9, b"\x01\x02\x03")
+
+    def test_configuration_acknowledges_windows_and_starts_three_relays(self):
+        actual = receiver_descriptors()
+        layout = receiver_layout(actual)
+        config = native.EVENT.pack(native.SETUP.pack(0, 9, 1, 0, 0), 3)
+        disconnect = native.EVENT.pack(bytes(8), 2)
+        with tempfile.TemporaryDirectory() as directory:
+            mount = Path(directory)
+            with (
+                patch.object(native.os, "open", side_effect=(20, 21, 22, 23)) as open_node,
+                patch.object(native.os, "close") as close_node,
+                patch.object(native.os, "read", side_effect=(config, b"", disconnect)) as read,
+                patch.object(native, "write_exact") as write,
+                patch.object(native.threading, "Thread") as thread,
+                patch.object(native.select, "select", return_value=([20], [], [])),
+            ):
+                native.passthrough(mount, "fe980000.usb", actual, layout, Mock(), 5)
+        self.assertEqual([call.args[0].name for call in open_node.call_args_list],
+                         ["fe980000.usb", "ep1in", "ep2in", "ep3in"])
+        self.assertEqual(read.call_args_list[1].args, (20, 0))
+        self.assertEqual(write.call_count, 4)
+        self.assertEqual(thread.call_count, 3)
+        self.assertEqual([call.args[0] for call in close_node.call_args_list], [20, 21, 22, 23])
+
+
+if __name__ == "__main__":
+    unittest.main()

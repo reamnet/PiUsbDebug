@@ -164,6 +164,20 @@ def bind_test(gadgetfs, endpoints, report, seconds, udc_class=Path("/sys/class/u
         os.close(fd)
 
 
+def selected_receiver(config):
+    receiver = json.loads(config.read_text()).get("receiver")
+    if not receiver:
+        raise ValueError("Select the receiver in bridge settings first.")
+    _, usb_device = usb_input_path(Path(receiver).resolve().name)
+    if usb_device is None or tuple(attribute(usb_device / attr).lower() for attr in (
+        "idVendor", "idProduct",
+    )) != RECEIVER_ID:
+        raise ValueError("The configured mouse must be connected through the Logitech 046d:c547 receiver.")
+    if attribute(usb_device / "speed") != "12":
+        raise ValueError("This experiment expects the C547 receiver's full-speed USB connection.")
+    return usb_device
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path.home() / ".config/hwac-pi/settings.json")
@@ -172,16 +186,7 @@ def main():
     parser.add_argument("--seconds", type=int, choices=range(5, 121), metavar="5-120", default=30)
     args = parser.parse_args()
     try:
-        receiver = json.loads(args.config.read_text()).get("receiver")
-        if not receiver:
-            raise ValueError("Select the receiver in bridge settings first.")
-        _, usb_device = usb_input_path(Path(receiver).resolve().name)
-        if usb_device is None or tuple(attribute(usb_device / attr).lower() for attr in (
-            "idVendor", "idProduct",
-        )) != RECEIVER_ID:
-            raise ValueError("The configured mouse must be connected through the Logitech 046d:c547 receiver.")
-        if attribute(usb_device / "speed") != "12":
-            raise ValueError("The probe expects the C547 receiver's full-speed USB connection.")
+        usb_device = selected_receiver(args.config)
         layout = receiver_layout((usb_device / "descriptors").read_bytes())
         for i, interface in enumerate(layout):
             endpoint = interface["endpoint"]

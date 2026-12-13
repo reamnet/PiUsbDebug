@@ -134,6 +134,30 @@ python3 -m pi_bridge.service
 
 If you were using the extended profile, add `--extended` to the start command again. For a non-root bridge account, restore that account's access to the recreated `/dev/hidgN` node before launching the service.
 
+#### Try native receiver forwarding
+
+Once the generic GadgetFS probe passes, the native test can use the connected C547 receiver's device identity, HID descriptors, and three interrupt IN endpoints. It forwards reports and HID control requests without remapping. GadgetFS uses full-speed USB for this test and requires remote wake to be omitted from the forwarded configuration. It cannot relay all upstream OUT error statuses or arbitrary vendor control requests. G HUB recognition still needs a Windows hardware test.
+
+Use only the selected C547 receiver, keep a second mouse connected directly to Windows, and use an SSH session on the Pi. The runtime library `libusb-1.0-0` is required. If it is missing, install it with `apt install libusb-1.0-0`. Run a preflight as root while the normal bridge remains active:
+
+```bash
+cd ~/PiUsbDebug
+git pull --ff-only origin main
+python3 -m pi_bridge.native_passthrough
+```
+
+If the regular service uses a different account, pass its saved settings with `--config /home/your-user/.config/hwac-pi/settings.json`. The preflight checks the attached receiver without claiming its interfaces. To run the timed native test, stop the normal service with Ctrl+C and then run these commands as root:
+
+```bash
+bash pi_bridge/gadget.sh stop
+modprobe gadgetfs
+mkdir -p /run/hwac-gadgetfs
+mountpoint -q /run/hwac-gadgetfs || mount -t gadgetfs gadgetfs /run/hwac-gadgetfs
+python3 -m pi_bridge.native_passthrough --connect --seconds 120
+```
+
+Check Device Manager for the receiver, try moving and clicking, and check whether G HUB shows the mouse. The relay exits when the timer expires or on Ctrl+C. Restore the regular bridge using the same commands as after the GadgetFS probe above.
+
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
 ## Replace the USB descriptor after an update
@@ -170,4 +194,4 @@ For an update that changes only the Python bridge, stop it with Ctrl+C and run `
 
 ## Validation
 
-From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, and simulated GadgetFS enumeration. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
+From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, and simulated GadgetFS enumeration and report forwarding. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
