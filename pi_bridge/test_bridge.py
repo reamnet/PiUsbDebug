@@ -16,6 +16,7 @@ from urllib.parse import urlencode
 
 from .bridge import BUTTONS, MAX_REPORTS, MouseBridge, Settings, motion_reports
 from .service import State, run_bridge, serve, usb_report
+from .timing import MotionTiming
 
 
 class FixedRandom:
@@ -76,7 +77,7 @@ class BridgeTests(unittest.TestCase):
         bridge = self.new_bridge()
         bridge.frame(1, (3, -2, 1, -1), 0, True)
         bridge.frame(0, (0, 0, 0, 0), 0.01, True)
-        self.assertEqual(list(bridge.reports), [bytes([1, 3, 254, 1, 255]), bytes(5)])
+        self.assertEqual([report.data for report in bridge.reports], [bytes([1, 3, 254, 1, 255]), bytes(5)])
         self.assertEqual(list(motion_reports(0, (254, -128, 0, 0))), [
             bytes([0, 127, 129, 0, 0]), bytes([0, 127, 255, 0, 0]),
         ])
@@ -85,11 +86,11 @@ class BridgeTests(unittest.TestCase):
         bridge = self.new_bridge(repeat=True, suppress_trigger=True)
         bridge.frame(9, (0, 0, 0, 0), 0, True)  # Hold physical left and the side trigger.
         bridge.tick(0.041)
-        self.assertEqual(list(bridge.reports), [bytes([1, 0, 0, 0, 0])])
+        self.assertEqual([report.data for report in bridge.reports], [bytes([1, 0, 0, 0, 0])])
         bridge.frame(8, (0, 0, 0, 0), 0.05, True)
         bridge.tick(0.111)
         bridge.tick(0.152)
-        self.assertEqual(list(bridge.reports), [
+        self.assertEqual([report.data for report in bridge.reports], [
             bytes([1, 0, 0, 0, 0]), bytes(5), bytes([1, 0, 0, 0, 0]), bytes(5),
         ])
         bridge.frame(0, (0, 0, 0, 0), 0.16, True)
@@ -102,7 +103,7 @@ class BridgeTests(unittest.TestCase):
         bridge.tick(0.004)
         bridge.frame(1, (0, 0, 0, 0), 0.005, True)
         bridge.tick(0.1)
-        self.assertEqual(list(bridge.reports), [
+        self.assertEqual([report.data for report in bridge.reports], [
             bytes([3, 0, 1, 0, 0]), bytes([1, 0, 0, 0, 0]),
         ])
 
@@ -112,10 +113,10 @@ class BridgeTests(unittest.TestCase):
         bridge.connect_output()
         bridge.frame(8, (0, 0, 0, 0), 0.01, True)
         bridge.tick(1)
-        self.assertEqual(list(bridge.reports), [bytes(5)])
+        self.assertEqual([report.data for report in bridge.reports], [bytes(5)])
         bridge.frame(0, (0, 0, 0, 0), 1.01, True)
         bridge.frame(8, (0, 0, 0, 0), 1.02, True)
-        self.assertEqual(bridge.reports[-1], bytes([1, 0, 0, 0, 0]))
+        self.assertEqual(bridge.reports[-1].data, bytes([1, 0, 0, 0, 0]))
 
     def test_backpressure_clears_pending_automation(self):
         bridge = self.new_bridge(repeat=True, suppress_trigger=True)
@@ -123,7 +124,7 @@ class BridgeTests(unittest.TestCase):
         for i in range(MAX_REPORTS):
             bridge.frame(10 if i % 2 == 0 else 8, (0, 0, 0, 0), 0.001 * (i + 1), True)
         self.assertEqual(bridge.dropped, 1)
-        self.assertEqual(list(bridge.reports), [bytes(5)])
+        self.assertEqual([report.data for report in bridge.reports], [bytes(5)])
         self.assertFalse(bridge.repeat_active)
 
     def test_fast_receiver_keeps_up_with_full_speed_usb_polling(self):
@@ -133,7 +134,7 @@ class BridgeTests(unittest.TestCase):
             bridge.frame(0, (2, -3, 0, 0), i / 1000, True)
             self.assertEqual(len(bridge.reports), 1)
             if i % 10 == 9:
-                self.assertEqual(bridge.reports.popleft(), bytes([0, 20, 226, 0, 0]))
+                self.assertEqual(bridge.reports.popleft().data, bytes([0, 20, 226, 0, 0]))
         self.assertEqual((bridge.dropped, bridge.clipped), (0, 0))
 
     def test_move_coalescing_preserves_button_edges_and_drag_order(self):
@@ -143,13 +144,13 @@ class BridgeTests(unittest.TestCase):
         bridge.frame(1, (5, 0, 0, 0), 0.002, True)
         bridge.frame(0, (1, 0, 0, 0), 0.003, True)
         bridge.frame(0, (-1, 0, 0, 0), 0.004, True)
-        self.assertEqual(list(bridge.reports), [bytes([0, 2, 0, 0, 0]), bytes([1, 8, 0, 0, 0]), bytes(5)])
+        self.assertEqual([report.data for report in bridge.reports], [bytes([0, 2, 0, 0, 0]), bytes([1, 8, 0, 0, 0]), bytes(5)])
 
     def test_oversized_motion_does_not_turn_into_a_long_backlog(self):
         bridge = self.new_bridge()
         for i in range(100):
             bridge.frame(0, (200, 0, 0, 0), i / 1000, True)
-        self.assertEqual(list(bridge.reports), [bytes([0, 127, 0, 0, 0])] * 2)
+        self.assertEqual([report.data for report in bridge.reports], [bytes([0, 127, 0, 0, 0])] * 2)
         self.assertEqual(bridge.dropped, 0)
         self.assertGreater(bridge.clipped, 0)
 
@@ -157,7 +158,28 @@ class BridgeTests(unittest.TestCase):
         bridge = self.new_bridge()
         bridge.frame(0, (0, 0, 1, 0), 0, True)
         bridge.frame(0, (0, 0, -1, 0), 0.001, True)
-        self.assertEqual(list(bridge.reports), [bytes([0, 0, 0, 1, 0]), bytes([0, 0, 0, 255, 0])])
+        self.assertEqual([report.data for report in bridge.reports], [bytes([0, 0, 0, 1, 0]), bytes([0, 0, 0, 255, 0])])
+
+    def test_coalesced_report_retains_oldest_motion_read_time(self):
+        bridge = self.new_bridge()
+        bridge.frame(0, (2, 0, 0, 0), 1, True)
+        bridge.frame(0, (3, 0, 0, 0), 1.008, True)
+        report = bridge.reports.popleft()
+        self.assertEqual(report.data, bytes([0, 5, 0, 0, 0]))
+        self.assertEqual(report.motion_read_at, 1)
+
+    def test_motion_timing_ignores_idle_and_never_mixes_clocks(self):
+        timing = MotionTiming()
+        timing.received(10.000, 10.001, True)
+        timing.received(10.008, 10.010, True)
+        timing.received(12.000, 12.001, True)
+        self.assertEqual(len(timing.intervals), 1)
+        self.assertIn("8.00", timing.summary()[0])
+        fallback = MotionTiming()
+        fallback.received(1600000000.000, 12, False)
+        fallback.received(1600000000.008, 12.008, False)
+        self.assertIn("8.00", fallback.summary()[0])
+        self.assertFalse(fallback.read_delays)
 
 
 class ConfigurationTests(unittest.TestCase):
@@ -231,7 +253,11 @@ class DeviceLoopTests(unittest.TestCase):
                 pass
 
         def send(*event_fields):
-            events.put([SimpleNamespace(type=t, code=c, value=v) for t, c, v in event_fields])
+            sec, usec = divmod(time.time_ns() // 1000, 1_000_000)
+            events.put([
+                SimpleNamespace(type=t, code=c, value=v, sec=sec, usec=usec)
+                for t, c, v in event_fields
+            ])
             os.write(notify, b"x")
 
         def receive(fd):
@@ -265,6 +291,12 @@ class DeviceLoopTests(unittest.TestCase):
                     self.assertEqual(receive(gadget_fd), bytes(4))
                     send((2, 8, 1), (0, 0, 0))
                     self.assertEqual(receive(gadget_fd), bytes([0, 0, 0, 1]))
+                    end = time.monotonic() + 2
+                    while time.monotonic() < end:
+                        if any("Bridge read to HID submit" in line and "samples)" in line for line in state.timing):
+                            break
+                        time.sleep(0.01)
+                    self.assertTrue(any("Bridge read to HID submit" in line and "samples)" in line for line in state.timing))
                 finally:
                     stop.set()
                     thread.join(timeout=2)

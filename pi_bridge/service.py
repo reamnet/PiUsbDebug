@@ -3,6 +3,7 @@
 import argparse
 from dataclasses import asdict, fields
 import errno
+import fcntl
 import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -12,12 +13,17 @@ from random import Random
 import secrets
 import select
 import signal
+import struct
 import tempfile
 import threading
 import time
 from urllib.parse import parse_qs
 
 from .bridge import BUTTONS, MouseBridge, REPORT_SIZE, Settings
+from .timing import MotionTiming
+
+# Linux EVIOCSCLOCKID = _IOW('E', 0xa0, int) on Raspberry Pi OS.
+EVIOCSCLOCKID = 0x400445A0
 
 
 def receivers():
@@ -36,6 +42,7 @@ class State:
         self.filename = filename
         self.settings = Settings(**json.loads(filename.read_text())).validate() if filename.exists() else Settings()
         self.status = "Starting bridge"
+        self.timing = ()
         self.lock = threading.Lock()
 
     def save(self, settings):
@@ -61,11 +68,17 @@ class Receiver:
         self.keys = tuple(codes.ecodes["BTN_" + name.upper()] for name in BUTTONS)
         self.axis_codes = (codes.REL_X, codes.REL_Y, codes.REL_WHEEL, codes.REL_HWHEEL)
         self.device = evdev.InputDevice(path)
+        self.monotonic_clock = False
         try:
             relative = self.device.capabilities().get(codes.EV_REL, ())
             if not all(code in relative for code in self.axis_codes[:2]):
                 raise ValueError("The selected receiver interface does not report relative X/Y.")
             self.buttons = self.active_mask()
+            try:
+                fcntl.ioctl(self.device.fd, EVIOCSCLOCKID, struct.pack("i", time.CLOCK_MONOTONIC))
+                self.monotonic_clock = True
+            except OSError:
+                pass  # Intervals still work with evdev's default real-time clock.
         except BaseException:
             self.device.close()
             raise
@@ -76,13 +89,14 @@ class Receiver:
         held = set(self.device.active_keys())
         return sum(1 << index for index, code in enumerate(self.keys) if code in held)
 
-    def read(self, bridge, online):
+    def read(self, bridge, online, timing):
         codes = self.evdev.ecodes
         try:
             for event in self.device.read():
                 if event.type == codes.EV_SYN:
                     if event.code == codes.SYN_DROPPED:
                         self.desynced = True
+                        timing.last_event = None
                         bridge.resync(0)
                     elif event.code == codes.SYN_REPORT:
                         if self.desynced:
@@ -91,7 +105,10 @@ class Receiver:
                                 bridge.resync(self.buttons)
                             self.desynced = False
                         else:
-                            bridge.frame(self.buttons, self.axes, time.monotonic(), online)
+                            now = time.monotonic()
+                            if self.axes[0] or self.axes[1]:
+                                timing.received(event.sec + event.usec / 1_000_000, now, self.monotonic_clock)
+                            bridge.frame(self.buttons, self.axes, now, online)
                         self.axes = [0] * 4
                 elif not self.desynced and event.type == codes.EV_KEY and event.code in self.keys:
                     mask = 1 << self.keys.index(event.code)
@@ -122,6 +139,9 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
     link_speed = "unknown"
     check_usb_at = retry_receiver = 0.0
     desktop_ready = False
+    timing = MotionTiming()
+    update_timing_at = 0.0
+    pending_usb_at = None
     try:
         while not stop.is_set():
             now = time.monotonic()
@@ -132,6 +152,7 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                         reader.device.close()
                         reader = None
                     bridge.resync(0)
+                    timing = MotionTiming()
                     retry_receiver = 0.0
                     receiver_status = "Select a receiver in network settings."
                 bridge.configure(settings)
@@ -140,6 +161,7 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                 try:
                     reader = Receiver(settings.receiver, evdev)
                     bridge.resync(reader.buttons)
+                    timing = MotionTiming()
                     receiver_status = f"Receiver ready: {reader.device.name}"
                 except (OSError, ValueError) as error:
                     receiver_status = f"Receiver unavailable: {error}"
@@ -159,6 +181,7 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                             os.close(gadget)
                             gadget = None
                         desktop_ready = False
+                        pending_usb_at = None
                         bridge.stop_automation()
                         gadget_status = "Waiting for desktop USB."
                 except OSError as error:
@@ -166,6 +189,7 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                         os.close(gadget)
                         gadget = None
                     desktop_ready = False
+                    pending_usb_at = None
                     bridge.stop_automation()
                     gadget_status = f"USB gadget unavailable: {error}"
 
@@ -174,8 +198,11 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                 f"{receiver_status} {gadget_status} {usb_status} "
                 f"Queue resets: {bridge.dropped}. Clipped movement batches: {bridge.clipped}."
             )
+            if now >= update_timing_at:
+                state.timing = timing.summary()
+                update_timing_at = now + 0.5
             mouse_fd = reader.device.fd if reader else None
-            if not bridge.reports or gadget is None:
+            if gadget is None or (not bridge.reports and pending_usb_at is None):
                 writable = []
             else:
                 writable = [gadget]
@@ -183,9 +210,12 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                 [] if mouse_fd is None else [mouse_fd], writable, [],
                 min(bridge.next_timeout(now), max(0, check_usb_at - now)),
             )
+            if write_ready and pending_usb_at is not None:
+                timing.gadget_delays.append(time.monotonic() - pending_usb_at)
+                pending_usb_at = None
             if readable:
                 try:
-                    reader.read(bridge, desktop_ready)
+                    reader.read(bridge, desktop_ready, timing)
                 except OSError as error:
                     reader.device.close()
                     reader = None
@@ -199,9 +229,17 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                 continue
             try:
                 while bridge.reports:
-                    if os.write(gadget, usb_report(bridge.reports[0], report_size)) != report_size:
+                    report = bridge.reports[0]
+                    if os.write(gadget, usb_report(report.data, report_size)) != report_size:
                         raise OSError(errno.EIO, "Incomplete HID report")
                     bridge.reports.popleft()
+                    submitted_at = time.monotonic()
+                    if pending_usb_at is not None:
+                        timing.gadget_delays.append(submitted_at - pending_usb_at)
+                    pending_usb_at = None
+                    if report.motion_read_at is not None:
+                        timing.submit_delays.append(submitted_at - report.motion_read_at)
+                        pending_usb_at = submitted_at
                     desktop_ready = True
                     gadget_status = "Desktop USB connected."
             except BlockingIOError:
@@ -210,6 +248,7 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                 os.close(gadget)
                 gadget = None
                 desktop_ready = False
+                pending_usb_at = None
                 bridge.stop_automation()
                 bridge.reports.clear()
                 gadget_status = f"Desktop USB unavailable: {error}"
@@ -264,6 +303,8 @@ button {{ font: inherit; padding: .6rem 1rem }}
 </style>
 <h1>HWAC Mouse Bridge</h1>
 <p>{esc(state.status)}</p>
+<details open><summary>Motion timing (median / 95th percentile / max)</summary>
+<ul>{"".join(f"<li>{esc(line)}</li>" for line in state.timing)}</ul></details>
 {f'<p role="status">{esc(notice)}</p>' if notice else ''}
 <form method="post" action="/">
 <input type="hidden" name="csrf" value="{csrf}">

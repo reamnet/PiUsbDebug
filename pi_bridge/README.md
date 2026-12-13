@@ -81,6 +81,15 @@ Use the gadget node reported by the start command if it differs from `/dev/hidg0
 
 Refresh the settings page after moving the mouse. It reports the desktop USB link speed, queue resets, and clipped movement batches. A fast receiver can deliver several samples before Windows polls again. The bridge combines pending movement within each button state and caps very large bursts to avoid replaying stale cursor movement.
 
+For a lag test, disable repeat and pull-down, move the mouse continuously for 10 seconds, then refresh the page. **Motion timing** shows the median, 95th percentile, and maximum of recent samples:
+
+- **Receiver event interval** shows how often Linux receives movement events during active motion. Long gaps of 250 ms or more are excluded to reduce the effect of idle time.
+- **Linux event to bridge read** measures how long events waited on the Pi before the bridge read them. This line requires monotonic timestamps from the receiver's Linux event device.
+- **Bridge read to HID submit** measures the Pi's processing and report-queue delay. A coalesced report retains the timestamp of its oldest movement sample.
+- **HID submit to writable again** measures when the Linux gadget is ready for another report. It can include USB polling and thread scheduling. It does not measure Windows cursor rendering.
+
+Try the same receiver plugged directly into Windows for comparison. If available, test a wired mouse through the Pi too. This helps distinguish receiver behavior from delays in the bridge.
+
 On Raspberry Pi's Linux HID gadget driver, a **full-speed** link can have a 10 ms mouse polling interval. A **high-speed** link can use a 1 ms interval. If the status shows `full-speed`, try a different direct desktop port or a cable that supports USB high-speed data, using a suitable power source.
 
 For an update that changes only the Python bridge, stop it with Ctrl+C and run `git pull --ff-only origin main` and `python3 -m pi_bridge.service` from the Pi checkout. The existing mouse gadget can stay bound during this update.

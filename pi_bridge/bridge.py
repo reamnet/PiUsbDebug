@@ -13,6 +13,12 @@ MAX_PENDING_DELTA = 2 * 127
 
 
 @dataclass(frozen=True)
+class PendingReport:
+    data: bytes
+    motion_read_at: float | None = None
+
+
+@dataclass(frozen=True)
 class Settings:
     receiver: str = ""
     repeat: bool = False
@@ -89,7 +95,7 @@ class MouseBridge:
             buttons &= ~(1 << self.settings.trigger)
         return buttons | self.generated
 
-    def emit(self, axes=(0, 0, 0, 0)):
+    def emit(self, axes=(0, 0, 0, 0), motion_read_at=None):
         buttons = self.button_mask()
         changed = buttons != self.last_buttons
         self.last_buttons = buttons
@@ -101,12 +107,17 @@ class MouseBridge:
         # The receiver can produce several samples while the desktop is waiting
         # to poll USB. Combine them within one button state, preserving edges.
         totals = list(axes)
-        while self.reports and self.reports[-1][0] == buttons:
-            _, x, y, wheel, pan = struct.unpack("<Bbbbb", self.reports[-1])
+        while self.reports and self.reports[-1].data[0] == buttons:
+            previous = self.reports[-1]
+            _, x, y, wheel, pan = struct.unpack("<Bbbbb", previous.data)
             if totals[2] * wheel < 0 or totals[3] * pan < 0:
                 break  # Wheel steps in opposite directions are separate actions.
             self.reports.pop()
             totals = [new + old for new, old in zip(totals, (x, y, wheel, pan))]
+            # Entries come out newest first. Keep the earliest physical sample
+            # represented in the combined report.
+            if previous.motion_read_at is not None:
+                motion_read_at = previous.motion_read_at
         bounded = [max(-MAX_PENDING_DELTA, min(MAX_PENDING_DELTA, value)) for value in totals]
         if totals != bounded:
             self.clipped += 1
@@ -115,18 +126,18 @@ class MouseBridge:
             self.enqueue(struct.pack("<Bbbbb", buttons, 0, 0, 0, 0))
             return
         for report in motion_reports(buttons, bounded):
-            if not self.enqueue(report):
+            if not self.enqueue(report, motion_read_at):
                 return
 
-    def enqueue(self, report):
+    def enqueue(self, report, motion_read_at=None):
         if len(self.reports) < MAX_REPORTS:
-            self.reports.append(report)
+            self.reports.append(PendingReport(report, motion_read_at))
             return True
         self.dropped += 1
         self.reports.clear()
         self.stop_automation()
         self.last_buttons = self.button_mask()
-        self.reports.append(struct.pack("<Bbbbb", self.last_buttons, 0, 0, 0, 0))
+        self.reports.append(PendingReport(struct.pack("<Bbbbb", self.last_buttons, 0, 0, 0, 0)))
         return False
 
     def frame(self, buttons, axes, now, online):
@@ -145,7 +156,7 @@ class MouseBridge:
         elif online and self.settings.pull_down and previous & chord != chord:
             self.pull_active = True
             self.last_tick = now
-        self.emit(axes)
+        self.emit(axes, now if axes[0] or axes[1] else None)
 
     def press(self, now):
         s = self.settings
