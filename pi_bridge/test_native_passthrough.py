@@ -60,14 +60,39 @@ class NativePassthroughTests(unittest.TestCase):
             native.forward_control(usb, 9, (0x21, 0x0A, 0, 1, 0))
             stall.assert_called_once_with(9, False, 0)
 
+    def test_short_out_payload_is_skipped_without_ending_the_relay(self):
+        usb = Mock()
+        with patch.object(native.os, "read", return_value=b"\x11\x01"):
+            native.forward_control(usb, 9, (0x21, 0x09, 0x0211, 2, 20))
+        usb.control.assert_not_called()
+
+    def test_complete_hidpp_report_in_short_out_transfer_is_forwarded_as_received(self):
+        usb = Mock()
+        payload = bytes.fromhex("10 01 0c 10 00 00 00")
+        with patch.object(native.os, "read", return_value=payload):
+            native.forward_control(usb, 9, (0x21, 0x09, 0x0210, 2, 20))
+        usb.control.assert_called_once_with(0x21, 0x09, 0x0210, 2, payload)
+
+    def test_control_out_retries_read_without_waiting_for_epollin(self):
+        with (
+            patch.object(native.os, "read", side_effect=(BlockingIOError(), b"report")),
+            patch.object(native.time, "sleep") as wait,
+            patch.object(native.select, "select") as poll,
+        ):
+            self.assertEqual(native.read_out(9, 6), b"report")
+        self.assertEqual(wait.call_count, 1)
+        poll.assert_not_called()
+
     def test_interrupt_relay_preserves_payload_and_stops_cleanly(self):
         usb = Mock()
         usb.interrupt_in.side_effect = (None, b"\x01\x02\x03")
         stop = threading.Event()
+        counts = [0, 0]
         with patch.object(native, "write_exact", side_effect=lambda *_: stop.set()) as write:
-            native.relay_interrupt(usb, ENDPOINTS[0], 9, stop)
+            native.relay_interrupt(usb, ENDPOINTS[0], 9, stop, counts)
         self.assertEqual([call.args for call in usb.interrupt_in.call_args_list], [(0x81, 8), (0x81, 8)])
         write.assert_called_once_with(9, b"\x01\x02\x03")
+        self.assertEqual(counts, [1, 1])
 
     def test_configuration_starts_three_relays_and_recovers_from_ep0_halts(self):
         actual = receiver_descriptors()

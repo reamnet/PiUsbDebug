@@ -13,6 +13,7 @@ import time
 from .gadgetfs_probe import (
     EVENT, GADGETFS_CONTROL_LIMIT, SETUP, receiver_layout, selected_receiver, stall, write_exact,
 )
+from .logitech_capture import REPORT_LENGTHS
 from .receiver_info import attribute
 from .usb_receiver import PIPE, ReceiverUSB, USBError
 
@@ -47,8 +48,15 @@ def read_out(fd, length):
         try:
             return os.read(fd, length)
         except BlockingIOError:
-            select.select([fd], [], [], remaining)
+            # GadgetFS does not advertise EPOLLIN for a pending SETUP's OUT
+            # data stage, even when the payload has arrived.
+            time.sleep(min(remaining, 0.001))
     raise TimeoutError("Windows did not finish the USB control OUT transfer.")
+
+
+def setup_details(setup):
+    request_type, request, value, index, length = setup
+    return f"{request_type:02x}/{request:02x}, value {value:04x}, index {index}, {length} bytes"
 
 
 def forward_control(usb, fd, setup):
@@ -58,7 +66,7 @@ def forward_control(usb, fd, setup):
         os.read(fd, 0)  # The validated receiver configuration has only alternate setting zero.
         return
     if length > GADGETFS_CONTROL_LIMIT or not supported_control(request_type, request, value, index):
-        print(f"Unforwarded setup {request_type:02x}/{request:02x}, value {value:04x}, interface {index}, {length} bytes.", flush=True)
+        print(f"Unforwarded setup {setup_details(setup)}.", flush=True)
         if length and not incoming:
             read_out(fd, length)
         else:
@@ -72,7 +80,20 @@ def forward_control(usb, fd, setup):
     else:
         data = read_out(fd, length) if length else b""
         if len(data) != length:
-            raise ValueError("Windows sent an incomplete USB control payload.")
+            report_id = value & 0xff
+            # Windows can end an OUT transaction early. Relay a complete,
+            # correctly identified HID++ report without padding it.
+            complete_report = (
+                request_type == 0x21 and request == 0x09 and index == 2
+                and value >> 8 in (2, 3) and data and data[0] == report_id
+                and len(data) == REPORT_LENGTHS.get(report_id)
+            )
+            if not complete_report:
+                print(f"Skipped short OUT setup {setup_details(setup)}: "
+                      f"GadgetFS supplied {len(data)} bytes.", flush=True)
+                return
+            print(f"Forwarding complete {len(data)}-byte HID++ report for short OUT setup "
+                  f"{setup_details(setup)}.", flush=True)
     try:
         reply = usb.control(request_type, request, value, index, data)
     except USBError as error:
@@ -82,7 +103,7 @@ def forward_control(usb, fd, setup):
             os.read(fd, 0)
             print("Acknowledged SET_IDLE(0) locally on vendor HID interface 2.", flush=True)
             return
-        print(f"{error} Setup {request_type:02x}/{request:02x}, value {value:04x}, interface {index}.", flush=True)
+        print(f"{error} Setup {setup_details(setup)}.", flush=True)
         if incoming or not length:
             stall(fd, incoming, length)
         return
@@ -94,14 +115,16 @@ def forward_control(usb, fd, setup):
         os.read(fd, 0)
 
 
-def relay_interrupt(usb, endpoint, fd, stop):
+def relay_interrupt(usb, endpoint, fd, stop, counts):
     address = endpoint[2]
     packet_size = int.from_bytes(endpoint[4:6], "little")
     try:
         while not stop.is_set():
             report = usb.interrupt_in(address, packet_size)
             if report is not None and not stop.is_set():
+                counts[0] += 1
                 write_exact(fd, report)
+                counts[1] += 1
     except (OSError, USBError) as error:
         if not stop.is_set():
             print(f"Endpoint {address:02x} stopped: {error}", flush=True)
@@ -113,6 +136,7 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds):
     ep0 = os.open(gadgetfs / controller, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
     endpoints = []
     threads = []
+    report_counts = {}
     try:
         write_exact(ep0, configuration_blob(descriptors))
         print(f"Native receiver experiment active for {seconds:g} seconds. Ctrl+C stops it.", flush=True)
@@ -138,11 +162,9 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds):
                 try:
                     forward_control(usb, ep0, setup)
                 except OSError as error:
-                    if error.errno not in RECOVERABLE_EP0_ERRORS:
+                    if error.errno not in RECOVERABLE_EP0_ERRORS and not isinstance(error, TimeoutError):
                         raise
-                    request_type, request, value, index, length = setup
-                    print(f"GadgetFS interrupted setup {request_type:02x}/{request:02x}, "
-                          f"value {value:04x}, index {index}, {length} bytes ({error}). Continuing.", flush=True)
+                    print(f"GadgetFS interrupted setup {setup_details(setup)} ({error}). Continuing.", flush=True)
                 continue
             if not endpoints and setup[2] == 0:
                 os.read(ep0, 0)
@@ -159,8 +181,10 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds):
                 write_exact(ep, struct.pack("=I", 1) + endpoint)
             os.read(ep0, 0)
             for interface, ep in zip(layout, endpoints):
+                endpoint = interface["endpoint"]
+                counts = report_counts.setdefault(endpoint[2], [0, 0])
                 thread = threading.Thread(
-                    target=relay_interrupt, args=(usb, interface["endpoint"], ep, stop), daemon=True,
+                    target=relay_interrupt, args=(usb, endpoint, ep, stop, counts), daemon=True,
                 )
                 thread.start()
                 threads.append(thread)
@@ -177,6 +201,8 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds):
             thread.join(timeout=2)
         for fd in endpoints:
             os.close(fd)
+        for address, (received, forwarded) in sorted(report_counts.items()):
+            print(f"Endpoint {address:02x}: {received} reports read, {forwarded} writes completed.", flush=True)
 
 
 def main():
