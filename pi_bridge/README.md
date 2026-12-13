@@ -68,6 +68,25 @@ Under **Button and wheel mapping**, press one physical control and refresh the p
 
 The selected Linux mouse interface determines which extra buttons are available. A DPI, profile, or other control handled inside the mouse or receiver might produce no Linux button event. If a button never appears, share the mouse model, the button you pressed, and **Receiver details** from the settings page. That panel identifies the selected USB interface and the other interfaces on the same receiver. Windows still sees the bridge's generic mouse at this stage.
 
+#### Diagnose missing controls on receiver 046d:c547
+
+While the bridge is running, open a second SSH session and run the capture from the Pi checkout:
+
+```bash
+cd ~/PiUsbDebug
+python3 -m pi_bridge.logitech_capture --seconds 45
+```
+
+Press and release G6, G7, G8, G9, and DPI Shift in that order, with a few seconds between each control. Note any DPI or profile changes and include the order when sharing the output. The tool reads unsolicited device notifications from the selected receiver's vendor HID interface and leaves receiver settings alone. If the Pi login cannot read the raw HID node, use:
+
+```bash
+sudo python3 -m pi_bridge.logitech_capture --config "$HOME/.config/hwac-pi/settings.json" --seconds 45
+```
+
+Some controls act inside the mouse. If they produce no default notification, Solaar can query supported HID++ features on the Pi. Read-only discovery starts with `solaar show` and `solaar config "DEVICE NAME" divert-keys`, using the device name from `show`. Diverting a control can replace its normal action with a HID++ notification. Leave DPI controls in **Regular** mode while testing their built-in behavior.
+
+A native USB proxy would need to forward receiver enumeration, ordinary mouse reports, and vendor requests in both directions. This capture only identifies possible interception points. It does not forward the receiver's USB interfaces to Windows.
+
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
 ## Replace the USB descriptor after an update

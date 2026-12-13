@@ -15,6 +15,7 @@ import unittest
 from urllib.parse import urlencode
 
 from .bridge import BUTTONS, INPUT_BUTTONS, MAX_REPORTS, MouseBridge, Settings, motion_reports
+from .logitech_capture import is_notification, vendor_hidraw_nodes
 from .receiver_info import usb_receiver_info
 from .service import State, run_bridge, serve, usb_report
 from .timing import MotionTiming
@@ -362,6 +363,47 @@ class ReceiverInfoTests(unittest.TestCase):
             self.assertIn("Interface 00", details)
             self.assertIn("Interface 01 (selected mouse input)", details)
             self.assertNotIn("private-serial", details)
+
+    def test_c547_capture_uses_only_the_selected_receivers_vendor_interface(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            inputs = root / "input"
+            raw = root / "hidraw"
+            inputs.mkdir()
+            raw.mkdir()
+            receiver = root / "1-3"
+            mouse = receiver / "1-3:1.0"
+            vendor = receiver / "1-3:1.2"
+            other = root / "1-4" / "1-4:1.2"
+            mouse_device = mouse / "0003:046D:C547.0001"
+            input_device = mouse_device / "input" / "input9"
+            input_device.mkdir(parents=True)
+            (receiver / "idVendor").write_text("046d")
+            (receiver / "idProduct").write_text("c547")
+            event = inputs / "event9"
+            event.mkdir()
+            (event / "device").symlink_to(input_device)
+            for interface, mode, node in (
+                (mouse, ("01", "02"), "hidraw0"),
+                (vendor, ("00", "00"), "hidraw1"),
+                (other, ("00", "00"), "hidraw2"),
+            ):
+                device = interface / "0003:046D:C547.0001"
+                device.mkdir(parents=True, exist_ok=True)
+                for name, value in zip(("bInterfaceClass", "bInterfaceSubClass", "bInterfaceProtocol"), ("03", *mode)):
+                    (interface / name).write_text(value)
+                (raw / node).mkdir()
+                (raw / node / "device").symlink_to(device)
+            self.assertEqual(vendor_hidraw_nodes("event9", inputs, raw, root / "dev"), [root / "dev/hidraw1"])
+
+    def test_capture_filters_replies_and_standard_input_but_accepts_button_notifications(self):
+        g6_down = bytes.fromhex("11 01 0c 00 02 00") + bytes(14)
+        g6_up = g6_down[:4] + bytes(16)
+        self.assertTrue(is_notification(g6_down))
+        self.assertTrue(is_notification(g6_up))
+        self.assertFalse(is_notification(g6_down[:3] + b"\x02" + g6_down[4:]))
+        self.assertFalse(is_notification(b"\x01" + g6_down[1:]))
+        self.assertFalse(is_notification(g6_down[:8]))
 
 
 if __name__ == "__main__":

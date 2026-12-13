@@ -11,17 +11,22 @@ def attribute(path):
         return ""
 
 
-def usb_receiver_info(event_name, sys_input=Path("/sys/class/input")):
+def usb_input_path(event_name, sys_input=Path("/sys/class/input")):
     if not re.fullmatch(r"event[0-9]+", event_name):
-        return ()
+        return None, None
     try:
         input_device = (sys_input / event_name / "device").resolve(strict=True)
-    except OSError:
-        return ()
+    except (OSError, RuntimeError):
+        return None, None
     usb_device = next(
         (path for path in input_device.parents if (path / "idVendor").exists() and (path / "idProduct").exists()),
         None,
     )
+    return input_device, usb_device
+
+
+def usb_receiver_info(event_name, sys_input=Path("/sys/class/input")):
+    input_device, usb_device = usb_input_path(event_name, sys_input)
     if usb_device is None:
         return ()
 
