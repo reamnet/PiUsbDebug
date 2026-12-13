@@ -43,9 +43,10 @@ def receivers():
 
 
 class State:
-    def __init__(self, filename):
+    def __init__(self, filename, settings_type=Settings):
         self.filename = filename
-        self.settings = Settings(**json.loads(filename.read_text())).validate() if filename.exists() else Settings()
+        self.settings = (settings_type(**json.loads(filename.read_text())) if filename.exists()
+                         else settings_type()).validate()
         self.status = "Starting bridge"
         self.timing = ()
         self.receiver_info = ()
@@ -447,12 +448,35 @@ button {{ font: inherit; padding: .6rem 1rem }}
 </html>"""
 
 
-def serve(state, port):
+def update_settings(state, value):
+    receiver = value("receiver")
+    if receiver and receiver != state.settings.receiver and receiver not in receivers():
+        raise ValueError("Select a connected mouse receiver.")
+    settings = {"receiver": receiver}
+    previous = state.settings
+    for field_name, prefix, names in (
+        ("button_map", "map_", INPUT_BUTTONS), ("wheel_map", "wheel_", WHEEL_DIRECTIONS),
+    ):
+        mapping = {}
+        old = getattr(previous, field_name)
+        for name in names:
+            action = value(prefix + name, old.get(name, ""))
+            if action:
+                mapping[name] = action
+        settings[field_name] = mapping
+    for field in fields(Settings):
+        if field.name in settings:
+            continue
+        settings[field.name] = value(field.name) == "1" if field.type is bool else int(value(field.name))
+    state.save(Settings(**settings))
+
+
+def serve(state, port, *, render=render_page, update=update_settings):
     csrf = secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
         def respond(self, status, notice=""):
-            body = render_page(state, csrf, notice).encode()
+            body = render(state, csrf, notice).encode()
             self.send_response(status)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
@@ -492,26 +516,7 @@ def serve(state, port):
                 if not secrets.compare_digest(value("csrf"), csrf):
                     self.send_error(403)
                     return
-                receiver = value("receiver")
-                if receiver and receiver != state.settings.receiver and receiver not in receivers():
-                    raise ValueError("Select a connected mouse receiver.")
-                settings = {"receiver": receiver}
-                previous = state.settings
-                for field_name, prefix, names in (
-                    ("button_map", "map_", INPUT_BUTTONS), ("wheel_map", "wheel_", WHEEL_DIRECTIONS),
-                ):
-                    mapping = {}
-                    old = getattr(previous, field_name)
-                    for name in names:
-                        action = value(prefix + name, old.get(name, ""))
-                        if action:
-                            mapping[name] = action
-                    settings[field_name] = mapping
-                for field in fields(Settings):
-                    if field.name in settings:
-                        continue
-                    settings[field.name] = value(field.name) == "1" if field.type is bool else int(value(field.name))
-                state.save(Settings(**settings))
+                update(state, value)
             except (ValueError, OSError):
                 self.respond(400, "Settings rejected. Check the receiver, button choices, and timing ranges.")
                 return

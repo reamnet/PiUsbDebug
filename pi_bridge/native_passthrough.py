@@ -1,7 +1,7 @@
-"""Experimental unmodified report forwarding for the physical C547 receiver."""
+"""Native report forwarding for the physical C547 receiver."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import errno
 import os
 from pathlib import Path
@@ -108,7 +108,7 @@ def hidpp_trace(label, report):
           f"function {function >> 4:x}, software ID {function & 0x0f:x}{error}.", flush=True)
 
 
-def forward_control(usb, fd, setup, trace=False, *, read_payload=read_out):
+def forward_control(usb, fd, setup, trace=False, *, read_payload=read_out, repeat=None):
     request_type, request, value, index, length = setup
     incoming = bool(request_type & 0x80)
     if request_type == 0x01 and request == 0x0B and index < 3 and value == 0 and length == 0:
@@ -143,6 +143,8 @@ def forward_control(usb, fd, setup, trace=False, *, read_payload=read_out):
                 return
             print(f"Forwarding complete {len(data)}-byte HID++ report for short OUT setup "
                   f"{setup_details(setup)}.", flush=True)
+    if repeat is not None and setup == (0x21, 0x0B, 0, 0, 0):
+        repeat.report_protocol = False  # Boot protocol uses a different packet layout.
     try:
         reply = usb.control(request_type, request, value, index, data)
     except USBError as error:
@@ -156,6 +158,8 @@ def forward_control(usb, fd, setup, trace=False, *, read_payload=read_out):
         if incoming or not length:
             stall(fd, incoming, length)
         return
+    if repeat is not None and setup == (0x21, 0x0B, 1, 0, 0):
+        repeat.report_protocol = True
     if incoming:
         write_exact(fd, reply)
         if request_type == 0x81 and request == 6 and value >> 8 == 0x22:
@@ -166,25 +170,41 @@ def forward_control(usb, fd, setup, trace=False, *, read_payload=read_out):
         hidpp_trace("HID++ write accepted by receiver", data)
 
 
-def relay_interrupt(usb, endpoint, fd, stop, counts, trace=False):
+def relay_interrupt(usb, endpoint, fd, stop, counts, trace=False, repeat=None):
     address = endpoint[2]
     packet_size = int.from_bytes(endpoint[4:6], "little")
+    mouse_repeat = repeat if address == 0x81 else None
+    vendor_trigger = repeat if address == 0x83 else None
     try:
         while not stop.is_set():
-            report = usb.interrupt_in(address, packet_size)
-            if report is not None and not stop.is_set():
+            if mouse_repeat is None:
+                report = usb.interrupt_in(address, packet_size)
+            else:
+                report = usb.interrupt_in(address, packet_size, timeout_ms=2)
+            if stop.is_set():
+                break
+            if report is not None:
                 counts[0] += 1
+            generated = None
+            if mouse_repeat is not None:
+                report, generated = mouse_repeat.mouse_reports(report, time.monotonic())
+            if report is not None:
+                if vendor_trigger is not None:
+                    report = vendor_trigger.vendor_report(report)
                 write_exact(fd, report)
                 counts[1] += 1
                 if trace and address == 0x83:
                     hidpp_trace("HID++ reply forwarded", report)
+            if generated is not None and not stop.is_set():
+                write_exact(fd, generated)
+                counts[1] += 1
     except (OSError, USBError) as error:
         if not stop.is_set():
             print(f"Endpoint {address:02x} stopped: {error}", flush=True)
             stop.set()
 
 
-def start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts, trace):
+def start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts, trace, repeat=None):
     # The timer interrupts only the main control reader. New threads
     # inherit this blocked mask for SIGALRM.
     previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
@@ -193,7 +213,7 @@ def start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts,
             endpoint = interface["endpoint"]
             counts = report_counts.setdefault(endpoint[2], [0, 0])
             thread = threading.Thread(
-                target=relay_interrupt, args=(usb, endpoint, fd, stop, counts, trace), daemon=True,
+                target=relay_interrupt, args=(usb, endpoint, fd, stop, counts, trace, repeat), daemon=True,
             )
             thread.start()
             threads.append(thread)
@@ -280,7 +300,12 @@ def main():
     parser.add_argument("--connect", action="store_true", help="Claim the receiver and attach it to Windows")
     parser.add_argument("--backend", choices=("gadgetfs", "functionfs"), default="gadgetfs")
     parser.add_argument("--trace-hidpp", action="store_true", help="Log vendor command and reply headers without payloads")
+    parser.add_argument("--enable-mappings", action="store_true", help="Enable the FunctionFS native repeat settings page")
+    parser.add_argument("--port", type=int, choices=range(1, 65536), metavar="PORT", default=8765,
+                        help="Loopback settings port for native repeat, accessed through SSH")
     args = parser.parse_args()
+    if args.enable_mappings and (not args.connect or args.backend != "functionfs"):
+        parser.error("--enable-mappings requires --backend functionfs and --connect")
     try:
         device = selected_receiver(args.config)
         descriptors = (device / "descriptors").read_bytes()
@@ -310,9 +335,23 @@ def main():
             usb.claim(range(3))
             if args.backend == "functionfs":
                 from .functionfs_passthrough import passthrough_functionfs
-                passthrough_functionfs(
-                    controllers[0].name, descriptors, layout, usb, args.seconds, args.trace_hidpp,
-                )
+                mapping = nullcontext()
+                if args.enable_mappings:
+                    from .native_mouse import mouse_report
+                    from .native_repeat import repeat_settings
+
+                    length = layout[0]["report_length"]
+                    report_descriptor = usb.control(0x81, 6, 0x2200, 0, length)
+                    if len(report_descriptor) != length:
+                        raise ValueError("The receiver returned an incomplete mouse HID report descriptor.")
+                    packet_size = int.from_bytes(layout[0]["endpoint"][4:6], "little")
+                    mouse = mouse_report(report_descriptor, packet_size)
+                    print(f"Native mouse report {mouse.report_id}, {mouse.length} bytes, "
+                          f"buttons {', '.join(mouse.buttons)}.", flush=True)
+                    mapping = repeat_settings(args.config.with_name("native-repeat.json"), args.port, mouse)
+                with mapping as repeat:
+                    passthrough_functionfs(controllers[0].name, descriptors, layout, usb, args.seconds,
+                                           args.trace_hidpp, repeat)
             else:
                 passthrough(args.gadgetfs, controllers[0].name, descriptors, layout, usb, args.seconds, args.trace_hidpp)
     except KeyboardInterrupt:

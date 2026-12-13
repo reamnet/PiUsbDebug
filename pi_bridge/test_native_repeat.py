@@ -1,0 +1,197 @@
+import http.client
+from dataclasses import replace
+from pathlib import Path
+import re
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+from urllib.parse import urlencode
+
+from .logitech_controls import HEADER
+from .native_mouse import mouse_report
+from .native_passthrough import forward_control, relay_interrupt
+from .native_repeat import NativeRepeat, RepeatSettings, repeat_settings
+from .service import serve
+
+# Numbered mouse input with 16 buttons, packed 12-bit X/Y, and two 8-bit
+# scroll axes. Report 3 is separate, with bytes that could match the mouse.
+DESCRIPTOR = bytes.fromhex(
+    "05 01 09 02 a1 01 85 02 09 01 a1 00 "
+    "05 09 19 01 29 10 15 00 25 01 75 01 95 10 81 02 "
+    "05 01 09 30 09 31 16 01 f8 26 ff 07 75 0c 95 02 81 06 "
+    "09 38 15 81 25 7f 75 08 95 01 81 06 "
+    "05 0c 0a 38 02 81 06 c0 c0 "
+    "05 01 09 06 a1 01 85 03 75 08 95 07 81 01 c0"
+)
+PHYSICAL = bytes.fromhex("02 02 01 34 78 56 02 ff")
+STILL = bytes.fromhex("02 02 01 00 00 00 00 00")
+
+
+def vendor_buttons(mask=0, g6=False):
+    return HEADER + bytes((mask, 0, 0x10 if g6 else 0)) + bytes(13)
+
+
+class NativeMouseTests(unittest.TestCase):
+    def test_report_layout_retains_physical_buttons_and_zeroes_packed_motion(self):
+        layout = mouse_report(DESCRIPTOR, 8)
+        self.assertEqual((layout.report_id, layout.length), (2, 8))
+        self.assertEqual(layout.buttons["Left"], 1 << 8)
+        self.assertEqual(layout.overlay(PHYSICAL, layout.buttons["Left"]),
+                         bytes.fromhex("02 03 01 34 78 56 02 ff"))
+        self.assertEqual(layout.overlay(PHYSICAL, 0, stationary=True), STILL)
+        self.assertFalse(layout.matches(b"\x03" + PHYSICAL[1:]))
+        self.assertFalse(layout.matches(PHYSICAL[:-1]))
+
+    def test_unsupported_or_ambiguous_mouse_report_is_rejected(self):
+        for descriptor in (DESCRIPTOR[:-1], DESCRIPTOR + b"\xff", DESCRIPTOR.replace(b"\x09\x30", b"\x09\x32")):
+            with self.subTest(descriptor=descriptor), self.assertRaises(ValueError):
+                mouse_report(descriptor, 8)
+        with self.assertRaises(ValueError):
+            mouse_report(DESCRIPTOR, 4)
+
+
+class NativeRepeatTests(unittest.TestCase):
+    def setUp(self):
+        self.state = SimpleNamespace(settings=RepeatSettings())
+        self.rng = Mock()
+        self.rng.uniform.side_effect = lambda low, high: (low + high) / 2
+        self.repeat = NativeRepeat(mouse_report(DESCRIPTOR, 8), self.state, self.rng)
+
+    def test_vendor_interception_clears_only_g8_and_preserves_replies(self):
+        reply = b"\x11\x01\x0c\x01" + bytes(16)
+        self.assertEqual(self.repeat.vendor_report(reply), reply)
+        self.assertEqual(self.repeat.vendor_report(vendor_buttons(0x07, g6=True)), vendor_buttons(0x05, g6=True))
+        self.assertIn("G8 down", self.state.last_control)
+        self.state.settings = replace(self.state.settings, suppress=False)
+        self.assertEqual(self.repeat.vendor_report(vendor_buttons(0x02)), vendor_buttons(0x02))
+        self.repeat.vendor_report(vendor_buttons())
+        self.assertEqual(self.state.last_control, "G8 up")
+
+    def test_repeat_runs_while_stationary_and_preserves_live_movement(self):
+        self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 1), (PHYSICAL, None))
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        expected_down = b"\x02\x03" + STILL[2:]
+        self.assertEqual(self.repeat.mouse_reports(None, 2), (None, expected_down))
+        self.assertEqual(self.rng.uniform.call_args_list[0].args, (35, 50))
+        low, high = self.rng.uniform.call_args_list[1].args
+        self.assertAlmostEqual(low, 11.7)
+        self.assertAlmostEqual(high, 14.3)
+        self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 2.01), (b"\x02\x03" + PHYSICAL[2:], None))
+        other = b"\x03" + PHYSICAL[1:]
+        self.assertEqual(self.repeat.mouse_reports(other, 2.043), (other, STILL))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.075), (None, None))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.078), (None, expected_down))
+        self.repeat.vendor_report(vendor_buttons())
+        self.assertEqual(self.repeat.mouse_reports(None, 2.079), (None, STILL))
+        self.assertEqual(self.repeat.mouse_reports(None, 3), (None, None))
+
+    def test_releases_do_not_drop_physical_left_and_settings_cancel_repeat(self):
+        self.repeat.mouse_reports(PHYSICAL, 1)
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        self.repeat.mouse_reports(None, 2)
+        physical_left = b"\x02\x03" + PHYSICAL[2:]
+        self.assertEqual(self.repeat.mouse_reports(physical_left, 2.01), (physical_left, None))
+        self.state.settings = replace(self.state.settings, output="Middle")
+        self.assertEqual(self.repeat.mouse_reports(None, 2.02), (None, None))
+        self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 2.03), (PHYSICAL, None))
+        self.assertEqual(self.repeat.mouse_reports(None, 3), (None, None))
+        self.repeat.vendor_report(vendor_buttons())
+        self.repeat.mouse_reports(None, 3.01)
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        self.assertEqual(self.repeat.mouse_reports(None, 3.02), (None, b"\x02\x06" + STILL[2:]))
+
+    def test_boot_protocol_suspends_overlay(self):
+        usb = Mock()
+        with patch("pi_bridge.native_passthrough.os.read", return_value=b""):
+            forward_control(usb, 99, (0x21, 0x0B, 0, 0, 0), repeat=self.repeat)
+            self.assertFalse(self.repeat.report_protocol)
+            self.assertEqual(self.repeat.vendor_report(vendor_buttons(0x02)), vendor_buttons(0x02))
+            self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 1), (PHYSICAL, None))
+            forward_control(usb, 99, (0x21, 0x0B, 1, 0, 0), repeat=self.repeat)
+            self.assertTrue(self.repeat.report_protocol)
+            self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 2), (PHYSICAL, None))
+
+    def test_mouse_sequence_preserves_motion_and_resets_on_release(self):
+        self.state.settings = replace(self.state.settings, sequence="Left 20 30\nMiddle 35 40").validate()
+        self.repeat.mouse_reports(PHYSICAL, 1)
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        self.assertEqual(self.repeat.mouse_reports(None, 2), (None, b"\x02\x03" + STILL[2:]))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.021), (None, STILL))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.05), (None, None))
+        self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 2.052), (b"\x02\x06" + PHYSICAL[2:], None))
+        self.repeat.vendor_report(vendor_buttons())
+        self.assertEqual(self.repeat.mouse_reports(None, 2.053), (None, STILL))
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        self.assertEqual(self.repeat.mouse_reports(None, 3), (None, b"\x02\x03" + STILL[2:]))
+        self.rng.uniform.assert_not_called()
+
+    def test_interrupt_loop_writes_transitions_when_receiver_is_idle(self):
+        usb = Mock()
+        stop = threading.Event()
+        counts = [0, 0]
+        endpoint = bytes((7, 5, 0x81, 3, 8, 0, 1))
+
+        def capture(_address, _size, *, timeout_ms):
+            self.assertEqual(timeout_ms, 2)
+            call = usb.interrupt_in.call_count
+            if call == 1:
+                return PHYSICAL
+            if call == 2:
+                self.repeat.vendor_report(vendor_buttons(0x02))
+            elif call == 3:
+                self.repeat.vendor_report(vendor_buttons())
+            else:
+                stop.set()
+            return None
+
+        usb.interrupt_in.side_effect = capture
+        with patch("pi_bridge.native_passthrough.write_exact") as write:
+            relay_interrupt(usb, endpoint, 99, stop, counts, repeat=self.repeat)
+        self.assertEqual([call.args[1] for call in write.call_args_list],
+                         [PHYSICAL, b"\x02\x03" + STILL[2:], STILL])
+        self.assertEqual(counts, [1, 3])
+
+    def test_native_settings_page_updates_persisted_repeat_without_restarting(self):
+        def start_server(*args, **kwargs):
+            nonlocal port
+            server = serve(*args, **kwargs)
+            port = server.server_port
+            return server
+
+        port = None
+        with tempfile.TemporaryDirectory() as temp:
+            config = Path(temp) / "native-repeat.json"
+            with patch("pi_bridge.native_repeat.serve", side_effect=start_server):
+                with repeat_settings(config, 0, self.repeat.layout) as repeat:
+                    self.assertEqual(repeat.state.settings.cps, 13)
+                    browser = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                    self.addCleanup(browser.close)
+                    browser.request("GET", "/")
+                    response = browser.getresponse()
+                    self.assertEqual(response.status, 200)
+                    csrf = re.search(r'name="csrf" value="([^"]+)"', response.read().decode())[1]
+                    settings = {"csrf": csrf, "enabled": "1", "trigger": "G7", "output": "Right",
+                                "cps": "20", "variation": "10", "hold_min": "30", "hold_max": "50"}
+                    headers = {"Content-Type": "application/x-www-form-urlencoded"}
+                    browser.request("POST", "/", urlencode(settings), headers)
+                    response = browser.getresponse()
+                    self.assertEqual(response.status, 400)
+                    response.read()
+                    self.assertEqual(repeat.state.settings.cps, 13)
+                    settings["hold_max"] = "40"
+                    settings["sequence"] = "Left 20 50\nMiddle 25 40"
+                    browser.request("POST", "/", urlencode(settings), headers)
+                    response = browser.getresponse()
+                    self.assertEqual(response.status, 303)
+                    response.read()
+                    self.assertEqual(repeat.state.settings.cps, 20)
+                    self.assertEqual(repeat.state.settings.trigger, "G7")
+                    self.assertEqual(repeat.state.settings.steps(), [("Left", 20, 50), ("Middle", 25, 40)])
+                    browser.close()
+            self.assertTrue(config.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

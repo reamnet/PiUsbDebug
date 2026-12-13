@@ -1,4 +1,4 @@
-"""FunctionFS backend for the opt-in, unmodified C547 native relay."""
+"""FunctionFS backend for the C547 native relay."""
 
 from contextlib import ExitStack
 import errno
@@ -91,7 +91,7 @@ def setup_gadget(root, descriptors, get_string, language, stack):
     return config, directory(root / "functions" / f"ffs.{GADGET_NAME}")
 
 
-def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, report_counts):
+def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, report_counts, repeat=None):
     deadline = time.monotonic() + seconds
     while not stop.is_set() and (remaining := deadline - time.monotonic()) > 0:
         if not select.select([ep0], [], [], min(remaining, 0.1))[0]:
@@ -103,7 +103,7 @@ def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, r
                 continue
             raise
         if kind == FUNCTIONFS_ENABLE and not threads:
-            start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts, trace)
+            start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts, trace, repeat)
             print("Windows enabled the FunctionFS receiver interfaces.", flush=True)
         elif kind in (FUNCTIONFS_DISABLE, FUNCTIONFS_UNBIND) and threads:
             print("Windows disabled the receiver interfaces. Stopping the experiment.", flush=True)
@@ -114,7 +114,7 @@ def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, r
                 # FunctionFS queues the OUT DATA transaction on this read.
                 # GadgetFS prequeues it independently of userspace.
                 with control_deadline():
-                    forward_control(usb, ep0, setup, trace, read_payload=os.read)
+                    forward_control(usb, ep0, setup, trace, read_payload=os.read, repeat=repeat)
             except OSError as error:
                 if error.errno not in (*RECOVERABLE_EP0_ERRORS, errno.ECONNRESET) and not isinstance(error, TimeoutError):
                     raise
@@ -125,7 +125,7 @@ def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, r
         raise ValueError("Windows never enabled the FunctionFS receiver interfaces.")
 
 
-def passthrough_functionfs(controller, descriptors, layout, usb, seconds, trace):
+def passthrough_functionfs(controller, descriptors, layout, usb, seconds, trace, repeat=None):
     # Zero string indices are valid. Most physical C547 receivers have a name.
     string_indices = any(descriptors[14:17]) or descriptors[24]
     body = descriptors[27:]
@@ -167,7 +167,7 @@ def passthrough_functionfs(controller, descriptors, layout, usb, seconds, trace)
         (root / "UDC").write_text(controller + "\n")
         print(f"FunctionFS native receiver experiment active for {seconds:g} seconds. Ctrl+C stops it.", flush=True)
         try:
-            run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, report_counts)
+            run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, report_counts, repeat)
         finally:
             stop.set()
             (root / "UDC").write_text("\n")

@@ -175,6 +175,24 @@ python3 -m pi_bridge.native_passthrough --backend functionfs --connect --seconds
 
 FunctionFS queues each USB control write when the relay reads it rather than prequeuing the data in GadgetFS. The relay creates and removes a separate gadget for the timed test. When it reports that Windows enabled the receiver interfaces, reopen G HUB and try one DPI change if the mouse appears. Record any FunctionFS interruption and whether the seven-byte HID++ write is accepted and receives a reply. The physical Windows test is still required.
 
+#### Repeat clicks through the native Logitech mouse
+
+Start with a working FunctionFS connection. Stop the relay with Ctrl+C and run the following from the Pi checkout as root:
+
+```bash
+git pull --ff-only origin main
+modprobe libcomposite
+python3 -m pi_bridge.native_passthrough --backend functionfs --connect --seconds 180 --enable-mappings
+```
+
+Move the mouse once, then hold G8. By default the Pi sends left-button presses and releases through the Logitech mouse interface. The rate is 13 clicks per second with ±10% variation and a 35–50 ms button hold. Release G8 to stop. Normal movement, scrolling, and physical button inputs still flow during repeat. Holding physical left keeps left down while repeat runs.
+
+Use the same SSH tunnel as for the regular bridge to open the native settings at `http://127.0.0.1:8765/`. Select G6, G7, G8, or G9 as the trigger and choose any button listed for the receiver's mouse report. The settings page also shows the last detected G6–G9 transition after refresh. Repeat settings apply during the test and are saved in `native-repeat.json` beside the regular settings file. Use `--port` if the tunnel uses a different Pi port.
+
+Use **Optional mouse sequence** to loop several mouse-button clicks while holding the trigger. For example, enter `Left 35 40` on one line and `Right 45 70` on the next to alternate buttons with separate hold times and release gaps. The times are in milliseconds. Releasing the trigger cancels the sequence, and movement still passes through while it runs.
+
+The **Hide the trigger** option clears the chosen bit in the captured Logitech button notification. The receiver's HID++ commands and replies continue through the relay for G HUB. The mouse may still perform DPI changes or other actions configured on board. The native mapping currently uses the captured G502 X notification layout. Run the same FunctionFS command without `--enable-mappings` for plain forwarding.
+
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
 ## Replace the USB descriptor after an update
@@ -211,4 +229,4 @@ For an update that changes only the Python bridge, stop it with Ctrl+C and run `
 
 ## Validation
 
-From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough pi_bridge.test_functionfs_passthrough` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, and simulated GadgetFS and FunctionFS report forwarding. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
+From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough pi_bridge.test_functionfs_passthrough pi_bridge.test_native_repeat` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, and simulated GadgetFS and FunctionFS report forwarding. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.

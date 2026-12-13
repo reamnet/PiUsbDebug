@@ -10,13 +10,13 @@ from .logitech_capture import vendor_hidraw_nodes
 # Other mice can use the same receiver VID/PID with different report layouts.
 HEADER = bytes.fromhex("11 01 0c 00")
 BUTTON_BITS = tuple(1 << INPUT_BUTTONS.index(name) for name in LOGITECH_BUTTONS)
+BUTTON_LOCATIONS = ((6, 0x10), (4, 0x04), (4, 0x02), (4, 0x01))
 
 
 def decode_buttons(report):
     if len(report) != 20 or not report.startswith(HEADER):
         return None
-    locations = ((6, 0x10), (4, 0x04), (4, 0x02), (4, 0x01))
-    return sum(bit for bit, (offset, mask) in zip(BUTTON_BITS, locations) if report[offset] & mask)
+    return sum(bit for bit, (offset, mask) in zip(BUTTON_BITS, BUTTON_LOCATIONS) if report[offset] & mask)
 
 
 class LogitechControls:

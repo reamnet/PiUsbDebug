@@ -104,13 +104,13 @@ class ReceiverUSB:
             raise ValueError("The receiver accepted only part of the USB control payload.")
         return b""
 
-    def interrupt_in(self, endpoint, packet_size):
+    def interrupt_in(self, endpoint, packet_size, timeout_ms=100):
         buffer = c.create_string_buffer(packet_size)
         length = c.c_int()
         result = self.lib.libusb_interrupt_transfer(
-            self.handle, endpoint, buffer, packet_size, c.byref(length), 100,
+            self.handle, endpoint, buffer, packet_size, c.byref(length), timeout_ms,
         )
         if result == TIMEOUT:
-            return None
+            return buffer.raw[:length.value] if length.value else None
         checked(f"Read receiver endpoint {endpoint:02x}", result)
         return buffer.raw[:length.value]
