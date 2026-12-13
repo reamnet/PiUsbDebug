@@ -118,6 +118,8 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
     reader = None
     receiver_status = "Select a receiver in network settings."
     gadget_status = "Waiting for desktop USB."
+    speed_path = udc_state.with_name("current_speed")
+    link_speed = "unknown"
     check_usb_at = retry_receiver = 0.0
     desktop_ready = False
     try:
@@ -147,6 +149,10 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                     configured = udc_state.read_text().strip() == "configured"
                     if configured and gadget is None:
                         gadget = os.open(hid_path, os.O_WRONLY | os.O_NONBLOCK)
+                        try:
+                            link_speed = speed_path.read_text().strip()
+                        except OSError:
+                            link_speed = "unknown"
                         bridge.connect_output()
                     if not configured:
                         if gadget is not None:
@@ -163,13 +169,17 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                     bridge.stop_automation()
                     gadget_status = f"USB gadget unavailable: {error}"
 
-            state.status = f"{receiver_status} {gadget_status} Dropped report batches: {bridge.dropped}."
+            usb_status = f"USB link: {link_speed}." if desktop_ready else ""
+            state.status = (
+                f"{receiver_status} {gadget_status} {usb_status} "
+                f"Queue resets: {bridge.dropped}. Clipped movement batches: {bridge.clipped}."
+            )
             mouse_fd = reader.device.fd if reader else None
             if not bridge.reports or gadget is None:
                 writable = []
             else:
                 writable = [gadget]
-            readable, _, _ = select.select(
+            readable, write_ready, _ = select.select(
                 [] if mouse_fd is None else [mouse_fd], writable, [],
                 min(bridge.next_timeout(now), max(0, check_usb_at - now)),
             )
@@ -185,6 +195,8 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                 bridge.reports.clear()
                 continue
             bridge.tick(time.monotonic())
+            if writable and not write_ready:
+                continue
             try:
                 while bridge.reports:
                     if os.write(gadget, usb_report(bridge.reports[0], report_size)) != report_size:

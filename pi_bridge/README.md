@@ -77,6 +77,14 @@ python3 -m pi_bridge.service
 
 Use the gadget node reported by the start command if it differs from `/dev/hidg0`. Start with the standard profile and confirm Windows sees a working mouse. If you need the extra buttons as desktop output or horizontal scrolling, stop the service and gadget again, add `--extended` to the gadget start command, and relaunch the service. Either profile can use the extra physical buttons as local triggers. If Code 10 persists, compare the active bytes with `sudo od -An -tx1 /sys/kernel/config/usb_gadget/hwac_mouse/functions/hid.usb0/report_desc`.
 
+## Check pointer delay
+
+Refresh the settings page after moving the mouse. It reports the desktop USB link speed, queue resets, and clipped movement batches. A fast receiver can deliver several samples before Windows polls again. The bridge combines pending movement within each button state and caps very large bursts to avoid replaying stale cursor movement.
+
+On Raspberry Pi's Linux HID gadget driver, a **full-speed** link can have a 10 ms mouse polling interval. A **high-speed** link can use a 1 ms interval. If the status shows `full-speed`, try a different direct desktop port or a cable that supports USB high-speed data, using a suitable power source.
+
+For an update that changes only the Python bridge, stop it with Ctrl+C and run `git pull --ff-only origin main` and `python3 -m pi_bridge.service` from the Pi checkout. The existing mouse gadget can stay bound during this update.
+
 ## Validation
 
 From the repository root, run `python3 -m unittest pi_bridge.test_bridge` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, and settings. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.

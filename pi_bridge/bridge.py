@@ -7,7 +7,9 @@ import struct
 BUTTONS = ("Left", "Right", "Middle", "Side", "Extra", "Forward", "Back", "Task")
 LEFT, RIGHT = 1, 2
 REPORT_SIZE = 5
-MAX_REPORTS = 64
+MAX_REPORTS = 8
+# Keep at most two reports' worth of movement between button transitions.
+MAX_PENDING_DELTA = 2 * 127
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,7 @@ class MouseBridge:
         self.last_tick = 0.0
         self.release_at = self.next_press = 0.0
         self.dropped = 0
+        self.clipped = 0
 
     def connect_output(self):
         self.reports.clear()
@@ -90,11 +93,30 @@ class MouseBridge:
         buttons = self.button_mask()
         changed = buttons != self.last_buttons
         self.last_buttons = buttons
-        for report in motion_reports(buttons, axes):
+        if not any(axes):
+            if changed:
+                self.enqueue(struct.pack("<Bbbbb", buttons, 0, 0, 0, 0))
+            return
+
+        # The receiver can produce several samples while the desktop is waiting
+        # to poll USB. Combine them within one button state, preserving edges.
+        totals = list(axes)
+        while self.reports and self.reports[-1][0] == buttons:
+            _, x, y, wheel, pan = struct.unpack("<Bbbbb", self.reports[-1])
+            if totals[2] * wheel < 0 or totals[3] * pan < 0:
+                break  # Wheel steps in opposite directions are separate actions.
+            self.reports.pop()
+            totals = [new + old for new, old in zip(totals, (x, y, wheel, pan))]
+        bounded = [max(-MAX_PENDING_DELTA, min(MAX_PENDING_DELTA, value)) for value in totals]
+        if totals != bounded:
+            self.clipped += 1
+        if not any(bounded):
+            # Opposite movement can cancel, but the pending button state still matters.
+            self.enqueue(struct.pack("<Bbbbb", buttons, 0, 0, 0, 0))
+            return
+        for report in motion_reports(buttons, bounded):
             if not self.enqueue(report):
                 return
-        if changed and not any(axes):
-            self.enqueue(struct.pack("<Bbbbb", buttons, 0, 0, 0, 0))
 
     def enqueue(self, report):
         if len(self.reports) < MAX_REPORTS:
