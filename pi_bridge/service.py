@@ -105,7 +105,14 @@ class Receiver:
             pass
 
 
-def run_bridge(state, hid_path, udc_state, stop, evdev):
+def usb_report(packet, report_size):
+    if report_size == 4:
+        # The standard descriptor defines five buttons and three padding bits.
+        return bytes([packet[0] & 0x1F]) + packet[1:4]
+    return packet
+
+
+def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE):
     bridge = MouseBridge(state.settings, Random())
     gadget = None
     reader = None
@@ -180,7 +187,7 @@ def run_bridge(state, hid_path, udc_state, stop, evdev):
             bridge.tick(time.monotonic())
             try:
                 while bridge.reports:
-                    if os.write(gadget, bridge.reports[0]) != REPORT_SIZE:
+                    if os.write(gadget, usb_report(bridge.reports[0], report_size)) != report_size:
                         raise OSError(errno.EIO, "Incomplete HID report")
                     bridge.reports.popleft()
                     desktop_ready = True
@@ -200,7 +207,7 @@ def run_bridge(state, hid_path, udc_state, stop, evdev):
         if gadget is not None:
             try:
                 if select.select([], [gadget], [], 0.1)[1]:
-                    os.write(gadget, bytes(REPORT_SIZE))
+                    os.write(gadget, bytes(report_size))
             except OSError:
                 pass
             os.close(gadget)
@@ -336,14 +343,24 @@ def main():
     parser.add_argument("--config", type=Path, default=Path.home() / ".config/hwac-pi/settings.json")
     parser.add_argument("--hid", default="/dev/hidg0")
     parser.add_argument("--udc-state", type=Path, help="USB controller state file for a manually configured gadget")
+    parser.add_argument("--report-size", type=int, choices=(4, REPORT_SIZE), help="Report size for a manually configured gadget")
     parser.add_argument("--port", type=int, default=8765, help="Loopback settings port, accessed through SSH")
     args = parser.parse_args()
     import evdev
+    gadget_path = Path("/sys/kernel/config/usb_gadget/hwac_mouse")
+    default_gadget = args.udc_state is None
     if args.udc_state is None:
-        controller = Path("/sys/kernel/config/usb_gadget/hwac_mouse/UDC").read_text().strip()
+        controller = (gadget_path / "UDC").read_text().strip()
         if not controller:
             parser.error("Start the USB mouse gadget before launching the service.")
         args.udc_state = Path("/sys/class/udc") / controller / "state"
+    if args.report_size is None:
+        args.report_size = (
+            int((gadget_path / "functions/hid.usb0/report_length").read_text())
+            if default_gadget else REPORT_SIZE
+        )
+    if args.report_size not in (4, REPORT_SIZE):
+        parser.error("The HID gadget must use a four-byte standard or five-byte extended report.")
     state = State(args.config)
     stop = threading.Event()
     with serve(state, args.port) as server:
@@ -353,7 +370,7 @@ def main():
         web.start()
         print(f"Configuration via SSH forwarding to 127.0.0.1:{args.port}", flush=True)
         try:
-            run_bridge(state, args.hid, args.udc_state, stop, evdev)
+            run_bridge(state, args.hid, args.udc_state, stop, evdev, args.report_size)
         finally:
             server.shutdown()
             web.join()

@@ -6,6 +6,7 @@ from pathlib import Path
 from queue import SimpleQueue
 import re
 import select
+import subprocess
 import tempfile
 import threading
 import time
@@ -14,12 +15,54 @@ import unittest
 from urllib.parse import urlencode
 
 from .bridge import BUTTONS, MouseBridge, Settings, motion_reports
-from .service import State, run_bridge, serve
+from .service import State, run_bridge, serve, usb_report
 
 
 class FixedRandom:
     def randint(self, low, high):
         return low
+
+
+class DescriptorTests(unittest.TestCase):
+    def test_gadget_descriptor_assigns_every_data_field_a_usage(self):
+        script = Path(__file__).with_name("gadget.sh")
+        for profile, button_count, size in (("standard", 5, 4), ("extended", 8, 5)):
+            with self.subTest(profile=profile):
+                descriptor = subprocess.check_output(["bash", str(script), "descriptor", profile])
+                index = page = report_count = report_size = bits = 0
+                usages, fields = [], []
+                while index < len(descriptor):
+                    prefix = descriptor[index]
+                    length = (0, 1, 2, 4)[prefix & 3]
+                    value = int.from_bytes(descriptor[index + 1:index + 1 + length], "little")
+                    index += 1 + length
+                    tag = prefix & 0xFC
+                    if tag == 0x04:
+                        page = value
+                    elif tag == 0x08:
+                        usages.append((page, value))
+                    elif tag == 0x74:
+                        report_size = value
+                    elif tag == 0x94:
+                        report_count = value
+                    elif tag == 0x80:
+                        bits += report_size * report_count
+                        if not value & 1:
+                            self.assertEqual(len(usages), report_count)
+                            fields.extend(usages)
+                    if prefix & 0x0C == 0:  # Each HID main item clears local usages.
+                        usages.clear()
+                expected = [(9, button) for button in range(1, button_count + 1)]
+                expected += [(1, axis) for axis in (0x30, 0x31, 0x38)]
+                if profile == "extended":
+                    expected.append((0x0C, 0x0238))
+                self.assertEqual(fields, expected)
+                self.assertEqual(bits, size * 8)
+
+    def test_standard_reports_mask_padding_and_omit_horizontal_pan(self):
+        packet = bytes([0xFF, 1, 2, 3, 4])
+        self.assertEqual(usb_report(packet, 4), bytes([0x1F, 1, 2, 3]))
+        self.assertEqual(usb_report(packet, 5), packet)
 
 
 class BridgeTests(unittest.TestCase):
@@ -160,10 +203,10 @@ class DeviceLoopTests(unittest.TestCase):
         def receive(fd):
             end = time.monotonic() + 2
             packet = bytearray()
-            while len(packet) < 5 and time.monotonic() < end:
+            while len(packet) < 4 and time.monotonic() < end:
                 if select.select([fd], [], [], 0.05)[0]:
-                    packet.extend(os.read(fd, 5 - len(packet)))
-            self.assertEqual(len(packet), 5)
+                    packet.extend(os.read(fd, 4 - len(packet)))
+            self.assertEqual(len(packet), 4)
             return bytes(packet)
 
         try:
@@ -178,16 +221,16 @@ class DeviceLoopTests(unittest.TestCase):
                 gadget_fd = os.open(endpoint, os.O_RDONLY | os.O_NONBLOCK)
                 stop = threading.Event()
                 evdev = SimpleNamespace(ecodes=codes, InputDevice=lambda _: Device())
-                thread = threading.Thread(target=run_bridge, args=(state, endpoint, usb_state, stop, evdev))
+                thread = threading.Thread(target=run_bridge, args=(state, endpoint, usb_state, stop, evdev, 4))
                 thread.start()
                 try:
-                    self.assertEqual(receive(gadget_fd), bytes(5))
+                    self.assertEqual(receive(gadget_fd), bytes(4))
                     send((1, 272, 1), (2, 0, -4), (2, 1, 7), (0, 0, 0))
-                    self.assertEqual(receive(gadget_fd), bytes([1, 252, 7, 0, 0]))
+                    self.assertEqual(receive(gadget_fd), bytes([1, 252, 7, 0]))
                     send((0, 3, 0), (2, 1, 25), (0, 0, 0))
-                    self.assertEqual(receive(gadget_fd), bytes(5))
+                    self.assertEqual(receive(gadget_fd), bytes(4))
                     send((2, 8, 1), (0, 0, 0))
-                    self.assertEqual(receive(gadget_fd), bytes([0, 0, 0, 1, 0]))
+                    self.assertEqual(receive(gadget_fd), bytes([0, 0, 0, 1]))
                 finally:
                     stop.set()
                     thread.join(timeout=2)
