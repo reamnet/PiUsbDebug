@@ -41,6 +41,10 @@ The default binding is **End → LeftClick**, with a **5 ms** button hold.
 
 For an ordinary click, one key-down sends one click command. Keeping the key held does not repeat it. Release and press again for another click. If Logitech G HUB emits separate down/up pairs repeatedly, those are separate logical presses; configure G HUB accordingly.
 
+To add a tiny cursor movement before a mapped hardware click, check **Cursor wiggle (firmware 1.4.0+)** next to the click duration and select **Apply & save**. The setting starts off. The board sends one horizontal HID count right and one left before each timed click, including auto-click repeats, when it isn't holding a mouse button. The two extra USB reports can affect the fastest repeat rates. Older firmware continues to click normally.
+
+To vary a fixed repeat delay, select a held auto-click binding and click **Add timing variation**. This sets a range up to ±10% around the current delay, within the click-duration and repeat-delay limits. Edit the minimum and maximum for a different range, or set **Random ±ms** to zero for a fixed delay. Select **Apply & save** to use the updated binding.
+
 To map a G HUB button, assign it to emit your chosen keyboard trigger (End by default). Check **Last key** to confirm Windows delivered it. Key events remain available to the active application; HWAutoClick does not block them.
 
 Use **Add binding** for additional keys. Each enabled binding in a profile needs a different trigger. F12 is reserved for emergency stop, and the pull-down toggle cannot also be an enabled click binding.

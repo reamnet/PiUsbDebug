@@ -19,6 +19,15 @@ static class RepeatInputTests
         Invalid(Config(new KeyBinding { Action = MouseAction.RepeatLeft, MinIntervalMs = double.NaN }), "Reject nonfinite repeat delays");
         Invalid(Config(new KeyBinding { Action = MouseAction.RepeatLeft, MinIntervalMs = 5, MaxIntervalMs = 120 }), "Minimum delay must fit click duration and release gap");
         check(new KeyBinding { Cps = 20 }.MinIntervalMs == 50 && new KeyBinding { Cps = 20 }.MaxIntervalMs == 50, "Legacy CPS-only bindings keep their original interval");
+        var fixedRepeat = new KeyBinding { Action = MouseAction.RepeatLeft, Cps = 10 };
+        check(fixedRepeat.TryAddRepeatVariance(5) && fixedRepeat.MinIntervalMs == 90 && fixedRepeat.MaxIntervalMs == 110 &&
+            !fixedRepeat.TryAddRepeatVariance(5), "The variation button adds a 10% range and preserves an existing range");
+        var minimumRepeat = new KeyBinding { Action = MouseAction.RepeatRight, MinIntervalMs = 20, MaxIntervalMs = 20 };
+        check(!minimumRepeat.TryAddRepeatVariance(20) && minimumRepeat.TryAddRepeatVariance(19) &&
+            minimumRepeat.MinIntervalMs == 20 && minimumRepeat.MaxIntervalMs == 22, "The variation preset respects the release gap");
+        var maximumRepeat = new KeyBinding { Action = MouseAction.RepeatLeft, MinIntervalMs = 10000, MaxIntervalMs = 10000 };
+        check(maximumRepeat.TryAddRepeatVariance(5) && maximumRepeat.MinIntervalMs == 9000 && maximumRepeat.MaxIntervalMs == 10000,
+            "The variation preset respects the maximum delay");
         var random = new Random(42);
         var intervals = Enumerable.Range(0, 128).Select(_ => RepeatTiming.Interval(20, 4, random.NextDouble()).TotalMilliseconds).ToArray();
         check(intervals.All(ms => ms >= 46 && ms <= 54) && intervals.Distinct().Count() > 1, "Repeat intervals vary independently within configured bounds");

@@ -1,5 +1,12 @@
 # Changelog
 
+## HWAC v1.5.0
+
+- Added an optional cursor wiggle for timed hardware clicks. The Pro Micro sends one horizontal HID count right and one left before the press. The setting starts off.
+- Added a board setting for the **HWAC USB Input** product name under **Board & F24**. The board saves the preference and applies it after being unplugged and reconnected. You can restore the original name from the same tab.
+- Added **Add timing variation** for fixed-delay repeat bindings. It sets a range of up to ±10% around the selected binding's current delay and leaves existing ranges alone.
+- Both options are included in firmware 1.5.0. Older firmware continues to handle existing click bindings.
+
 ## HWAC keyboard macros and CPS diagnostics
 
 - Record a keyboard, mouse, or supported Logitech HID trigger and build a sequence of keyboard taps with a delay after each step.

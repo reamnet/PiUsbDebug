@@ -1,6 +1,7 @@
 namespace HWAutoClick.Core;
 
-public readonly record struct Command(byte Op, ushort Value = 0, long KeyTimestamp = 0, CancellationToken Cancellation = default)
+public readonly record struct Command(byte Op, ushort Value = 0, long KeyTimestamp = 0,
+    CancellationToken Cancellation = default, bool CursorWiggle = false)
 {
     public static readonly Command ReleaseAll = new((byte)'X');
     public static readonly Command Identify = new((byte)'?');
@@ -12,6 +13,7 @@ public static class Protocol
 {
     public const int FrameSize = 5;
     public const byte Sync = 0xA5;
+    private const ushort ClickWiggleFlag = 0x8000;
     public static byte Crc(ReadOnlySpan<byte> bytes)
     {
         byte crc = 0;
@@ -24,8 +26,10 @@ public static class Protocol
     }
     public static void Encode(Command command, Span<byte> frame)
     {
+        ushort value = command.Value;
+        if (command.CursorWiggle && (command.Op is (byte)'C' or (byte)'R' or (byte)'M')) value |= ClickWiggleFlag;
         frame[0] = Sync; frame[1] = command.Op;
-        frame[2] = (byte)command.Value; frame[3] = (byte)(command.Value >> 8);
+        frame[2] = (byte)value; frame[3] = (byte)(value >> 8);
         frame[4] = Crc(frame[..4]);
     }
     public static Command Move(sbyte x, sbyte y) => new((byte)'V', (ushort)((byte)x | ((byte)y << 8)));
@@ -47,6 +51,8 @@ public sealed record DeviceIdentity(string Firmware, uint Id, uint Clicks, uint 
     public bool SupportsMotion => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 1, 0);
     public bool SupportsF24 => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 2, 0);
     public bool SupportsLeds => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 3, 0);
+    public bool SupportsCursorWiggle => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 4, 0);
+    public bool SupportsUsbName => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 5, 0);
 }
 public interface IKeyboardSink
 {

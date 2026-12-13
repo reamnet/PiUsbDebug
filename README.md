@@ -2,19 +2,19 @@
 
 A Windows 10/11 x64 controller for keyboard macros, mouse bindings, and Pro Micro USB output. Use keyboard keys, mouse buttons, or supported Logitech HID input to trigger actions. A persistent USB CDC serial connection carries five-byte commands; the ATmega32U4 sends mouse reports and times button release. One USB cable supplies power, serial communication, and the HID mouse interface. No GPIO, soldering, AutoHotkey, Interception, or custom Windows input driver is used.
 
-This board is a separate USB mouse alongside your existing mouse. It uses the board package's normal USB identity; it does not impersonate Logitech hardware. Compatibility depends on Windows and the receiving application. This project does not bypass application security or anti-cheat protections.
+This board is a separate USB mouse alongside your existing mouse. It uses the board package's USB vendor and product IDs. Firmware 1.5.0 can use **HWAC USB Input** as its product name. Compatibility depends on Windows and the receiving application. This project does not bypass application security or anti-cheat protections.
 
 ## Download and documentation
 
-- [All-in-one Windows setup + board programmer](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAC-Setup.exe) · [Setup and fresh-board guide](docs/setup.md)
-- [Download the Windows x64 package](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAC-win-x64.zip)
-- [Download source only](https://github.com/reamnet/HWAutoClick/raw/refs/heads/main/downloads/HWAC-source.zip)
-- [Checksums and package details](https://github.com/reamnet/HWAutoClick/blob/main/downloads/README.md)
+- [All-in-one Windows setup + board programmer](https://github.com/reamnet/HWAutoClick/releases/latest/download/HWAC-Setup.exe) · [Setup and fresh-board guide](docs/setup.md)
+- [Download the Windows x64 package](https://github.com/reamnet/HWAutoClick/releases/latest/download/HWAC-win-x64.zip)
+- [Download source only](https://github.com/reamnet/HWAutoClick/releases/latest/download/HWAC-source.zip)
+- [Release notes and SHA-256 checksums](https://github.com/reamnet/HWAutoClick/releases/latest)
 - [Step-by-step user guide](docs/user-guide.md)
 - [Firmware upload guide](docs/firmware-setup.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Build validation and limitations](docs/validation.md) · [Changelog](CHANGELOG.md)
 
-Downloads are stored in the repository's `downloads/` directory. Firmware **1.3.0** is included and adds persistent RX/TX LED control. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. The setup EXE offers an optional desktop shortcut. The EXE includes the settings GUI and F24 recording helper; no separate launcher configuration is required.
+The GitHub release includes firmware **1.5.0** with optional cursor wiggle and the **HWAC USB Input** product name setting. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. The setup EXE offers an optional desktop shortcut and includes the settings GUI and F24 recording helper.
 
 ## First use
 

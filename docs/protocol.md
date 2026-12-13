@@ -23,14 +23,20 @@ Standard CRC test: ASCII `123456789` → `F4`. Default left click: `A5 43 05 00 
 | `K` | 0 | Heartbeat; cannot rearm an expired lease |
 | `Y` (firmware 1.3.0+) | 0 | Read stored LED settings |
 | `L` (firmware 1.3.0+) | Packed LED configuration | Save settings on a paired board and acknowledge the saved value |
+| `Z` (firmware 1.5.0+) | 0 | Read saved and active USB product name modes |
+| `N` (firmware 1.5.0+) | 0 = board default, 1 = HWAC USB Input | Save the USB product name on a paired board and return both modes |
 | `C` | 1–1000 ms, or 0 for firmware default | Enqueue one left click |
 | `R` | same | Enqueue one right click |
 | `M` | same | Enqueue one middle click |
-| `F` (firmware 1.2.0+) | same | Enqueue one F24 keyboard tap; HID report ID 2, Keyboard/Keypad usage 0x73, followed by an empty keyboard report at the release deadline |
+| `F` (firmware 1.2.0+) | 1–1000 ms, or 0 for firmware default | Enqueue one F24 keyboard tap; HID report ID 2, Keyboard/Keypad usage 0x73, followed by an empty keyboard report at the release deadline |
 | `V` (firmware 1.1.0+) | low byte = signed relative X (-127…127), high byte = relative Y (0…127) | Send exactly one relative movement report, preserving button state; no movement queue or autonomous repeat |
 | `T` | 1–1000 ms | Set default duration, initially 5; Windows normally sends explicit duration per click |
 | `D` | 1=left, 2=right, 4=middle | Hold a button; duplicate down is idempotent |
 | `U` | 1=left, 2=right, 4=middle | Release a manual hold |
+
+Firmware 1.4.0 and later accepts bit 15 on `C`, `R`, and `M` to request a cursor wiggle. The remaining bits give the normal click duration. When the board starts the click with no manual hold active, it sends relative X movements of +1 and −1 before pressing the button. The Windows app sends ordinary clicks to older firmware.
+
+`Z` and a successful `N` reply with `USBNAME|<saved>|<active>` followed by CRLF. The board loads the saved mode from EEPROM address 20 at power-up, before USB enumeration.
 
 Discovery and pairing use `?`, `P`, and `Q`. `K` renews the lease, `X` releases all and arms a paired board, and `Y` reads the LEDs. `L` requires pairing. D and U accept a single-button mask. Pairing writes the ID/complement and then the magic marker, so a partially written identity fails validation on boot.
 

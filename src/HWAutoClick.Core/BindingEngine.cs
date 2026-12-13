@@ -21,6 +21,7 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
     private readonly Dictionary<int, byte> heldKeys = new();
     private KeyBinding[] bindings = [];
     private bool enabled;
+    private bool cursorWiggle;
     private ushort duration = 5;
     public void Configure(Settings settings)
     {
@@ -30,6 +31,7 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
             StopLocked();
             bindings = settings.Current.Bindings.Where(b => b.Enabled).Select(b => b.Copy()).ToArray();
             duration = (ushort)settings.ClickDurationMs;
+            cursorWiggle = settings.CursorWiggle;
             enabled = settings.Enabled;
         }
     }
@@ -80,11 +82,11 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
                 var cancel = new CancellationTokenSource();
                 var pending = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                 repeats[key] = cancel;
-                if (!sink.TrySend(new(op, duration, timestamp, pending.Token)))
+                if (!sink.TrySend(new(op, duration, timestamp, pending.Token, CursorWiggle: cursorWiggle)))
                 { repeats.Remove(key); pending.Cancel(); pending.Dispose(); cancel.Dispose(); return; }
                 _ = RepeatAsync(key, op, b.MinIntervalMs, b.MaxIntervalMs, cancel, pending);
             }
-            else sink.TrySend(new(op, duration, timestamp));
+            else sink.TrySend(new(op, duration, timestamp, CursorWiggle: cursorWiggle && op != 'F'));
         }
     }
 
@@ -152,7 +154,7 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
                     if (!enabled || token.IsCancellationRequested || !downKeys.Contains(key)) break;
                     // Only the latest unsent repeat is valid: a slow writer must not replay a burst.
                     pending.Cancel(); pending.Dispose(); pending = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    if (!sink.TrySend(new(op, duration, Stopwatch.GetTimestamp(), pending.Token))) break;
+                    if (!sink.TrySend(new(op, duration, Stopwatch.GetTimestamp(), pending.Token, CursorWiggle: cursorWiggle))) break;
                 }
             }
         }

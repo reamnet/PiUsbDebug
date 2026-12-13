@@ -3,6 +3,7 @@
 namespace Hwac {
 constexpr uint8_t Sync = 0xA5;
 constexpr uint8_t FrameSize = 5;
+constexpr uint16_t ClickWiggleFlag = 0x8000;
 inline uint8_t crc8(const uint8_t* bytes, uint8_t size) {
   uint8_t crc = 0;
   for (uint8_t i = 0; i < size; ++i) {

@@ -13,8 +13,9 @@ void send(uint8_t op, uint16_t value = 0, bool corrupt = false) {
 void advance(uint32_t us) { fakeUs += us; loop(); }
 int main() {
  setup(); check(Mouse.buttons == 0 && boardId == 0 && !armed, "Safe unpaired startup");
- send('?'); check(Serial.output.find("HWAC/1|1.3.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
+ send('?'); check(Serial.output.find("HWAC/1|1.5.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
  Serial.input.push_back('C'); loop(); check(Mouse.events.empty(), "Unframed noise never clicks");
+ send('N', 1); check(!usbProductName.savedHwacName(), "USB name changes require a paired board");
  send('P', 0x5678); send('Q', 0x1234); check(boardId == 0x12345678 && !armed, "Explicit pairing persists identity without arming");
  send('C', 5); check(Mouse.events.empty(), "Unarmed clicks rejected");
  send('F', 5); check(HID().reports.empty(), "Unarmed F24 rejected");
@@ -131,6 +132,52 @@ int main() {
  send('L', Hwac::BoardLeds::Default);
  auto basic = leds.update(millis(), true, false);
  check(basic.rx == LedDrive::UsbActivity && basic.tx == LedDrive::UsbActivity, "Basic mode returns both indicators to USB activity");
+
+ send('X'); advance(1000);
+ reports = Mouse.movements.size();
+ send('C', Hwac::ClickWiggleFlag | 5, true);
+ send('C', Hwac::ClickWiggleFlag | 1001);
+ send('F', Hwac::ClickWiggleFlag | 5);
+ check(Mouse.movements.size() == reports && Mouse.buttons == 0 && !HID().f24Down(), "Invalid wiggle frames produce no output");
+ send('C', 5);
+ check(Mouse.movements.size() == reports && Mouse.buttons == 1, "Unflagged clicks preserve stationary output");
+ advance(6000); advance(1000);
+ send('R', Hwac::ClickWiggleFlag | 5);
+ check(Mouse.movements.size() == reports + 2 && Mouse.movements[reports].x == 1 &&
+  Mouse.movements[reports + 1].x == -1 && Mouse.movements[reports].y == 0 && Mouse.movements[reports + 1].y == 0 &&
+  Mouse.movements[reports].buttons == 0 && Mouse.movements[reports + 1].buttons == 0 && Mouse.buttons == 2,
+  "Flagged click sends one horizontal count each way before pressing");
+ advance(4999); check(Mouse.buttons == 2, "Wiggle preserves the requested button hold time");
+ advance(1); check(Mouse.buttons == 0, "Wiggle releases at the normal deadline");
+ advance(1000); send('D', 1); send('M', Hwac::ClickWiggleFlag | 5);
+ check(Mouse.buttons == 5 && Mouse.movements.size() == reports + 2, "Wiggle leaves a board-held button stationary");
+ send('X');
+
+ USBSetup productRequest = {0x80, GET_DESCRIPTOR, IPRODUCT, USB_STRING_DESCRIPTOR_TYPE};
+ check(usbProductName.descriptor(productRequest) == 0, "Default USB product name comes from the board package");
+ send('N', 1, true);
+ send('N', 2);
+ check(!usbProductName.savedHwacName(), "Bad USB name commands leave EEPROM unchanged");
+ send('N', 1);
+ check(usbProductName.savedHwacName() && usbProductName.descriptor(productRequest) == 0 &&
+  Serial.output.find("USBNAME|1|0\r\n") != std::string::npos, "USB name push saves the preference for next USB power-up");
+ Hwac::UsbProductName nextBoot;
+ check(nextBoot.descriptor(productRequest) > 0 && usbControlResponse ==
+  std::vector<uint8_t>({30, 3, 'H', 0, 'W', 0, 'A', 0, 'C', 0, ' ', 0, 'U', 0,
+   'S', 0, 'B', 0, ' ', 0, 'I', 0, 'n', 0, 'p', 0, 'u', 0, 't', 0}),
+  "Next USB power-up returns the exact UTF-16LE product string");
+ USBSetup serialRequest = {0x80, GET_DESCRIPTOR, 3, USB_STRING_DESCRIPTOR_TYPE};
+ USBSetup deviceRequest = {0x80, GET_DESCRIPTOR, 0, 1};
+ char serialName[] = "HID";
+ check(nextBoot.descriptor(serialRequest) == 0 && nextBoot.descriptor(deviceRequest) == 0 &&
+  nextBoot.serialSuffix(serialName) == 0 && std::string(serialName) == "HID",
+  "Changing the product string preserves the default device descriptor and serial");
+ Serial.output.clear();
+ send('Z');
+ check(Serial.output == "USBNAME|1|0\r\n", "USB name query reports saved and active modes");
+ send('N', 0);
+ Hwac::UsbProductName restored;
+ check(restored.descriptor(productRequest) == 0, "Restore uses the original USB product name after power-up");
 
  Hwac::Parser p; uint8_t op = 0; uint16_t value = 0;
  uint8_t f[] = {0xA5, 'C', 5, 0, 0xCB};

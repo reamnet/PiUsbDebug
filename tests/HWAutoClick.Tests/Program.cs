@@ -30,9 +30,12 @@ engine.Configure(Config(new KeyBinding() { Action = MouseAction.HoldLeft }, new(
 engine.Key(0x24, true); engine.Key(0x23, false);
 Check(sink.Commands.Count == 1, "Stale key-up after reconfigure cannot release another owner");
 engine.Key(0x24, false);
-engine.Configure(Config(new KeyBinding() { Action = MouseAction.RepeatRight, Cps = 100 })); sink.Clear(); engine.Key(0x23, true);
+var wiggleRepeat = Config(new KeyBinding { Action = MouseAction.RepeatRight, Cps = 100 });
+wiggleRepeat.CursorWiggle = true;
+engine.Configure(wiggleRepeat); sink.Clear(); engine.Key(0x23, true);
 await Task.Delay(75); engine.Key(0x23, false); int repeated = sink.Commands.Count; await Task.Delay(40);
-Check(repeated >= 2 && sink.Commands.Count == repeated && sink.Commands.All(c => c.Op == 'R'), "Repeat stops on release");
+Check(repeated >= 2 && sink.Commands.Count == repeated && sink.Commands.All(c => c.Op == 'R' && c.CursorWiggle),
+    "Each repeat click honors cursor wiggle and repeat stops on release");
 engine.Configure(Config(new KeyBinding() { Action = MouseAction.RepeatLeft, Cps = 100 })); sink.Clear(); engine.Key(0x23, true); engine.Stop();
 int stopped = sink.Commands.Count; await Task.Delay(40);
 Check(sink.Commands.Count == stopped, "Emergency stop cancels repeat worker"); engine.Key(0x23, false);
@@ -61,6 +64,22 @@ engine.Configure(Config(new KeyBinding() { Action = MouseAction.ReleaseAll })); 
 Check(sink.Stops == stops + 1, "Release action uses priority path"); engine.Key(0x23, false);
 Span<byte> frame = stackalloc byte[5]; Protocol.Encode(new((byte)'C', 5), frame);
 Check(frame[0] == 0xA5 && frame[1] == 'C' && frame[2] == 5 && frame[3] == 0 && frame[4] == 0xCB, "Golden click frame and CRC shared with firmware");
+var wiggleConfig = Config(new KeyBinding { Action = MouseAction.MiddleClick }, new() { Trigger = 0x24, Action = MouseAction.BoardF24 });
+wiggleConfig.CursorWiggle = true;
+engine.Configure(wiggleConfig); sink.Clear();
+engine.Key(0x23, true); engine.Key(0x23, false);
+engine.Key(0x24, true); engine.Key(0x24, false);
+Check(sink.Commands is [{ Op: (byte)'M', CursorWiggle: true }, { Op: (byte)'F', CursorWiggle: false }],
+    "Cursor wiggle applies to timed clicks but not keyboard output");
+Protocol.Encode(sink.Commands[0], frame);
+Check(frame[1] == 'M' && frame[2] == 5 && frame[3] == 0x80 && frame[4] == Protocol.Crc(frame[..4]), "Wiggle preserves click duration and is covered by CRC");
+Check(!new DeviceIdentity("1.3.0", 1, 0, 0, 0, true).SupportsCursorWiggle &&
+    new DeviceIdentity("1.4.0", 1, 0, 0, 0, true).SupportsCursorWiggle, "Wiggle requires firmware 1.4.0 or newer");
+Check(!new DeviceIdentity("1.4.0", 1, 0, 0, 0, true).SupportsUsbName &&
+    new DeviceIdentity("1.5.0", 1, 0, 0, 0, true).SupportsUsbName &&
+    BoardUsbName.Parse("USBNAME|1|0\r") == new BoardUsbName(true, false) &&
+    BoardUsbName.Parse("USBNAME|2|0") is null && BoardUsbName.Set(true) == new Command((byte)'N', 1),
+    "USB product name controls require firmware 1.5.0 and distinguish the saved name from the active name");
 Check(Protocol.Crc("123456789"u8) == 0xF4, "CRC-8 standard check vector");
 Check(Protocol.TryIdentity("HWAC/1|1.0.0|1234ABCD|12|0|1|1\r", out var id) && id?.Id == 0x1234ABCD && id.Overflow == 1, "Identity parsing");
 Check(!Protocol.TryIdentity("other firmware", out _) && !Protocol.TryIdentity("HWAC/2|x|12345678|0|0|0|0", out _), "Reject unrelated or incompatible firmware");
@@ -140,6 +159,8 @@ var roundtrip = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(pu
 Check(roundtrip.PullDown.Enabled && roundtrip.PullDown.ToggleKey == 0x77 && roundtrip.PullDown.CountsPerSecond == 500, "Pull-down settings survive JSON export/import");
 var legacy = JsonSerializer.Deserialize<Settings>("{\"version\":1}", ConfigStore.Options)!; legacy.Validate();
 Check(!legacy.PullDown.Enabled, "Existing configurations default new motion feature to off");
+Check(!legacy.CursorWiggle && JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(wiggleConfig, ConfigStore.Options), ConfigStore.Options)!.CursorWiggle,
+    "Cursor wiggle defaults to off and survives settings export/import");
 
 
 var mailbox = new MotionMailbox();

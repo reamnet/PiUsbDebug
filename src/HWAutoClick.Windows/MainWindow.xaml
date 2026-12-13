@@ -127,9 +127,13 @@
                                     <Button Content="Input monitor" Click="InputMonitorClick"/>
                                     <Button Content="Edit macro" Click="MacroClick"
                                             ToolTip="Edit the selected binding's sequence or create a macro when no row is selected."/>
+                                    <Button Content="Add timing variation" Click="AddTimingVariationClick"
+                                            ToolTip="Give the selected fixed-delay repeat binding a delay range of up to ±10%."/>
                                     <Label Target="{Binding ElementName=DurationBox}" Content="Click duration (ms)"
                                            Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,2,0"/>
                                     <TextBox x:Name="DurationBox" Width="62"/>
+                                    <CheckBox x:Name="WiggleBox" Content="Cursor wiggle (firmware 1.4.0+)"
+                                              ToolTip="Move one HID count right and back before each hardware click. Apply to save."/>
                                 </WrapPanel>
                                 <TextBlock Style="{StaticResource SupportingText}"
                                            Text="For held auto-click bindings, set CPS and Random ±ms or edit the linked delay range. The minimum delay must allow the click duration plus 1 ms."/>
@@ -195,8 +199,10 @@
                                     <Button Content="Test right click" Click="TestRightClick"/>
                                     <Button Content="Firmware setup" Click="FirmwareClick"/>
                                     <Button x:Name="BoardLedButton" Content="Board LEDs…" Click="BoardLedsClick" IsEnabled="False"/>
+                                    <Button x:Name="UsbNameButton" Content="Use HWAC USB Input" Click="UsbNameClick" IsEnabled="False"/>
                                 </WrapPanel>
                                 <TextBlock x:Name="LedStatus" Style="{StaticResource SupportingText}"/>
+                                <TextBlock x:Name="UsbNameStatus" Style="{StaticResource SupportingText}"/>
                             </StackPanel>
                         </Border>
                         <Border Style="{StaticResource Card}">

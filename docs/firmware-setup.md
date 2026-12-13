@@ -4,9 +4,9 @@
 
 Use an **ATmega32U4, 5V, 16MHz** Pro Micro and a data-capable USB cable. This firmware requires its native USB controller. A board with only a USB-to-UART bridge (classic Uno/Nano) cannot run it. No pins or external components are needed.
 
-## Updating for F24 or pull-down
+## Firmware versions
 
-This release uses **firmware 1.3.0**, which adds persistent RX/TX LED settings and includes the long-idle timing fix. Board F24 requires 1.2.0 or newer; software F24 in the app needs no firmware update. Existing 1.1.0 firmware still supports mouse clicks and movement, and 1.0.0 supports clicks. Use the same deliberate upload procedure below, then reconnect and confirm the GUI reports 1.3.0. Normal uploads preserve the paired EEPROM ID. Windows may enumerate an additional HID keyboard collection; no custom driver is required. Keep BoardLeds.h, F24Keyboard.h, and Protocol.h alongside the sketch.
+Changing the USB product name requires **firmware 1.5.0**. Cursor wiggle requires 1.4.0 or newer. The checked-in downloads bundle 1.3.0, which supports persistent RX/TX LED settings. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. After uploading, reconnect and confirm the firmware version in the app. Normal uploads preserve the paired EEPROM ID. Keep the sketch and its headers together.
 
 ## Arduino IDE 2 procedure
 
@@ -24,7 +24,7 @@ Windows 10/11 normally uses its built-in USB CDC (`usbser`) and HID drivers. If 
 
 ## Expected Device Manager result
 
-Under Ports, a SparkFun/Arduino-compatible serial device; under Human Interface Devices/Mice, an additional HID-compliant mouse. Both are interfaces of the **same physical board and cable**. The existing Logitech mouse continues working independently. Product names depend on the selected board core. The board package's default USB VID/PID is retained (SparkFun 5V Pro Micro application ID 1B4F:9206); no Logitech identity is used.
+Under Ports, a SparkFun/Arduino-compatible serial device; under Human Interface Devices/Mice, an additional HID-compliant mouse. Both are interfaces of the **same physical board and cable**. The existing Logitech mouse continues working independently. With firmware 1.5.0, **Board & F24 → Use HWAC USB Input** saves an alternate product name. Unplug the board and plug it back in to apply it. Windows may still show the generic names assigned by its drivers. The board keeps the package's VID/PID (1B4F:9206 for the SparkFun 5V Pro Micro), serial descriptor, and CDC/HID interfaces.
 
 ## Arduino CLI
 
@@ -44,6 +44,8 @@ Only after checking the exact board and port, an advanced user can deliberately 
 # Replace COM7 with the VERIFIED intended board port. This overwrites its sketch.
 arduino-cli upload --fqbn SparkFun:avr:promicro:cpu=16MHzatmega32U4 --port COM7 --input-dir artifacts/firmware
 ```
+
+From the extracted portable package, use `--input-file HWAutoClick.hex` in place of `--input-dir artifacts/firmware` to upload the bundled HEX.
 
 The build-only scripts never upload. On clones with a short Caterina bootloader window, double-tap the board's reset control if present, select the bootloader COM port quickly, and upload during that window. Some clones expose reset only on pins; use the vendor's recovery instructions if needed. Normal operation does not require reset wiring or soldering.
 

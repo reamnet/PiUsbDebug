@@ -29,6 +29,7 @@ public partial class MainWindow : Window
     private int f24Generation, scheduledF24Generation, f24Seconds;
     private bool scheduledBoardF24;
     private bool loading, exiting, firmwareProgramming;
+    private bool usbNameChanging;
     private sealed record Recording(long Id, KeyBinding? Binding, bool HidOnly, bool CancelOnMonitorClose);
     private Recording? recording;
     private long nextRecordingId;
@@ -170,6 +171,7 @@ public partial class MainWindow : Window
         StartupBox.IsChecked = settings.StartWithWindows; MinimizedBox.IsChecked = settings.StartMinimized;
         TrayBox.IsChecked = settings.MinimizeToTray; DebugBox.IsChecked = settings.DebugLogging;
         DurationBox.Text = settings.ClickDurationMs.ToString(); DelayBox.Text = settings.StartupDelaySeconds.ToString();
+        WiggleBox.IsChecked = settings.CursorWiggle;
         PullEnabledBox.IsChecked = settings.PullDown.Enabled; PullHotkey.SelectedValue = settings.PullDown.ToggleKey;
         PullSpeed.Text = settings.PullDown.CountsPerSecond.ToString(); PullVariation.Text = settings.PullDown.SpeedVariationPercent.ToString(); PullAngle.Text = settings.PullDown.AngleVariationDegrees.ToString();
         if (settings.SelectedPullDownPreset is int selected && !settings.PullDownPresets[selected].Matches(settings.PullDown)) settings.SelectedPullDownPreset = null;
@@ -269,6 +271,7 @@ public partial class MainWindow : Window
         {
             if (!int.TryParse(DurationBox.Text, out int duration) || !int.TryParse(DelayBox.Text, out int delay)) throw new InvalidDataException("Enter whole numbers for duration and startup delay.");
             settings.ClickDurationMs = duration; settings.StartupDelaySeconds = delay;
+            settings.CursorWiggle = WiggleBox.IsChecked == true;
             settings.Enabled = EnabledBox.IsChecked == true; settings.AutoConnect = AutoBox.IsChecked == true;
             settings.StartWithWindows = StartupBox.IsChecked == true; settings.StartMinimized = MinimizedBox.IsChecked == true;
             settings.MinimizeToTray = TrayBox.IsChecked == true; settings.DebugLogging = DebugBox.IsChecked == true;
@@ -331,6 +334,16 @@ public partial class MainWindow : Window
         LedStatus.Text = leds is not null ? $"LED mode: {leds.Mode}." :
             connection.Connected && connection.Identity?.SupportsLeds == true ? "Waiting for the board LED settings…" :
             "Board LED controls require a connection with firmware 1.3.0 or newer.";
+        var usbName = connection.Connected ? connection.UsbName : null;
+        UsbNameButton.IsEnabled = usbName is not null && !usbNameChanging && !firmwareProgramming;
+        UsbNameButton.Content = usbName?.Saved == true ? "Use original USB name" : $"Use {BoardUsbName.HwacName}";
+        UsbNameStatus.Text = usbName is not null
+            ? usbName.Active == usbName.Saved
+                ? $"USB product name is set to {BoardUsbName.Label(usbName.Active)}."
+                : $"Unplug and reconnect the board to use {BoardUsbName.Label(usbName.Saved)}."
+            : connection.Connected && connection.Identity?.SupportsUsbName != true
+                ? "USB product name controls require firmware 1.5.0 or newer."
+                : "";
         PullStatus.Text = !connection.Connected ? "Pull-down: waiting for a board connection." :
             connection.Identity?.SupportsMotion != true ? "Pull-down needs firmware 1.1.0 or newer. Use Firmware setup to upload this release." :
             !connection.MotionReady ? "Pull-down paused: board USB identity unavailable. Refresh devices to identify its HID output safely." :
@@ -359,7 +372,10 @@ public partial class MainWindow : Window
     {
         if (!connection.Connected) { Notice.Text = "Connect a verified firmware board before testing."; return; }
         if (!int.TryParse(DurationBox.Text, out int duration) || duration is < 1 or > 1000) { Notice.Text = "Click duration must be 1–1000 ms."; return; }
-        connection.TrySend(new((byte)op, (ushort)duration, Stopwatch.GetTimestamp()));
+        bool wiggle = WiggleBox.IsChecked == true;
+        if (connection.TrySend(new((byte)op, (ushort)duration, Stopwatch.GetTimestamp(), CursorWiggle: wiggle)) &&
+            wiggle && connection.Identity?.SupportsCursorWiggle != true)
+            Notice.Text = "Test click sent. Cursor wiggle needs firmware 1.4.0 or newer.";
     }
     private void TestLeftClick(object sender, RoutedEventArgs e) => Test('C');
     private void TestRightClick(object sender, RoutedEventArgs e) => Test('R');
@@ -408,6 +424,32 @@ public partial class MainWindow : Window
 
     private bool CommitBindingEdit() => Bindings.CommitEdit(DataGridEditingUnit.Cell, true) &&
         Bindings.CommitEdit(DataGridEditingUnit.Row, true);
+
+    private void AddTimingVariationClick(object sender, RoutedEventArgs e)
+    {
+        if (!CommitBindingEdit())
+        {
+            Notice.Text = "Finish or correct the binding edit first.";
+            return;
+        }
+        if (Bindings.SelectedItem is not KeyBinding { Action: MouseAction.RepeatLeft or MouseAction.RepeatRight } binding)
+        {
+            Notice.Text = "Select a held auto-click binding first.";
+            return;
+        }
+        if (binding.MinIntervalMs < binding.MaxIntervalMs)
+        {
+            Notice.Text = "That binding already has a delay range. Edit the minimum and maximum to adjust it.";
+            return;
+        }
+        if (!int.TryParse(DurationBox.Text, out int duration) || !binding.TryAddRepeatVariance(duration))
+        {
+            Notice.Text = "Enter a valid click duration and a fixed delay that allows time for the button release.";
+            return;
+        }
+
+        Notice.Text = $"Repeat delay set to {binding.MinIntervalMs:0.###}–{binding.MaxIntervalMs:0.###} ms. Select Apply & save.";
+    }
 
     private void MacroClick(object sender, RoutedEventArgs e)
     {
@@ -605,6 +647,43 @@ public partial class MainWindow : Window
         try { new BoardLedWindow(connection, identity.Id, leds) { Owner = this }.ShowDialog(); }
         finally { if (!exiting) tray.ContextMenuStrip!.Enabled = true; }
     }
+
+    private async void UsbNameClick(object sender, RoutedEventArgs e)
+    {
+        if (usbNameChanging || firmwareProgramming || !connection.Connected ||
+            connection.Identity is not { SupportsUsbName: true } identity || connection.UsbName is not { } original) return;
+
+        SetEnabled(false);
+        bool useHwacName = !original.Saved;
+        if (!connection.TrySend(BoardUsbName.Set(useHwacName)))
+        {
+            Notice.Text = "Could not send the USB name change.";
+            return;
+        }
+
+        usbNameChanging = true;
+        UsbNameButton.IsEnabled = false;
+        Notice.Text = "Waiting for the board to save the USB name…";
+        try
+        {
+            var elapsed = Stopwatch.StartNew();
+            while (!exiting && connection.Connected && connection.Identity?.Id == identity.Id &&
+                elapsed.Elapsed < TimeSpan.FromSeconds(3))
+            {
+                if (connection.UsbName is { } updated && updated.Saved == useHwacName)
+                {
+                    Notice.Text = updated.Active == updated.Saved
+                        ? "The saved USB name matches the active name."
+                        : "USB name saved. Unplug and reconnect the board to apply it.";
+                    return;
+                }
+                await Task.Delay(50);
+            }
+            if (!exiting) Notice.Text = "The board did not confirm the USB name. Reconnect to check the saved name.";
+        }
+        finally { usbNameChanging = false; }
+    }
+
     private void InputMonitorClick(object sender, RoutedEventArgs e)
     {
         if (inputMonitorWindow is null && recording is null) SetEnabled(false);

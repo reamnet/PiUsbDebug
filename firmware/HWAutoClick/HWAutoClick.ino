@@ -3,11 +3,13 @@
 #include "Protocol.h"
 #include "F24Keyboard.h"
 #include "BoardLeds.h"
+#include "UsbProductName.h"
 
 // Native USB CDC + HID; 5V/16MHz ATmega32U4 only. No GPIO or external wiring.
 namespace {
 F24Keyboard keyboard;
 Hwac::BoardLeds leds;
+Hwac::UsbProductName usbProductName;
 const int LedEepromAddress = 16; // Leave the existing 12-byte pairing record at address zero.
 struct SavedLeds { uint16_t value; uint16_t inverse; };
 const uint8_t F24Key = 8; // Internal queue target; never accepted as a mouse-button mask.
@@ -18,7 +20,7 @@ uint16_t pairLow = 0;
 bool pairPending = false;
 uint32_t pairAt = 0;
 Hwac::Parser parser;
-struct Click { uint8_t button; uint16_t duration; };
+struct Click { uint8_t button; uint16_t duration; bool wiggle; };
 Click queue[16];
 uint8_t head = 0, count = 0, manual = 0, active = 0;
 uint16_t defaultDuration = 5;
@@ -41,7 +43,7 @@ void releaseAll() {
 }
 void identify() {
   char id[9]; snprintf(id, sizeof(id), "%08lX", (unsigned long)boardId);
-  Serial.print(F("HWAC/1|1.3.0|")); Serial.print(id); Serial.print('|');
+  Serial.print(F("HWAC/1|1.5.0|")); Serial.print(id); Serial.print('|');
   Serial.print(clicks); Serial.print('|'); Serial.print(errors + parser.errors); Serial.print('|'); Serial.print(overflow); Serial.print('|'); Serial.println(armed ? 1 : 0);
 }
 void reportLeds() {
@@ -49,11 +51,24 @@ void reportLeds() {
   Serial.println(leds.value());
 }
 
+void reportUsbName() {
+  Serial.print(F("USBNAME|"));
+  Serial.print(usbProductName.savedHwacName() ? 1 : 0);
+  Serial.print('|');
+  Serial.println(usbProductName.activeHwacName() ? 1 : 0);
+}
+
 bool buttonMask(uint16_t value) { return value == 1 || value == 2 || value == 4; }
 void command(uint8_t op, uint16_t value) {
   lastContact = millis();
   if (op == '?' && value == 0) { identify(); return; }
   if (op == 'Y' && value == 0) { reportLeds(); return; }
+  if (op == 'Z' && value == 0) { reportUsbName(); return; }
+  if (op == 'N') {
+    if (!boardId || value > 1) { ++errors; return; }
+    usbProductName.save(value != 0);
+    reportUsbName(); return;
+  }
   if (op == 'L') {
     if (!boardId || !Hwac::BoardLeds::valid(value)) { ++errors; return; }
     if (value != leds.value()) {
@@ -94,10 +109,12 @@ void command(uint8_t op, uint16_t value) {
     return;
   }
   if (op == 'C' || op == 'R' || op == 'M' || op == 'F') {
+    bool wiggle = op != 'F' && (value & Hwac::ClickWiggleFlag);
+    if (wiggle) value &= ~Hwac::ClickWiggleFlag;
     uint16_t duration = value ? value : defaultDuration;
     if (duration < 1 || duration > 1000) { ++errors; return; }
     if (count == 16) { ++overflow; return; }
-    queue[(head + count) % 16] = {(uint8_t)(op == 'F' ? F24Key : op == 'C' ? MOUSE_LEFT : op == 'R' ? MOUSE_RIGHT : MOUSE_MIDDLE), duration};
+    queue[(head + count) % 16] = {(uint8_t)(op == 'F' ? F24Key : op == 'C' ? MOUSE_LEFT : op == 'R' ? MOUSE_RIGHT : MOUSE_MIDDLE), duration, wiggle};
     ++count; return;
   }
   ++errors;
@@ -116,6 +133,11 @@ void tick() {
     if (!(manual & click.button)) {
       head = (head + 1) % 16; --count;
       active = click.button;
+      if (click.wiggle && !manual) {
+        Mouse.move(1, 0, 0);
+        Mouse.move(-1, 0, 0);
+        now = micros();
+      }
       if (active == F24Key) keyboard.setPressed(true); else Mouse.press(active);
       ++clicks;
       leds.signalOutput(millis());

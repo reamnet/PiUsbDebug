@@ -1,6 +1,6 @@
 # Downloads
 
-These archives are uploaded directly to the repository. They are not GitHub Release assets.
+This directory preserves the v1.3.0 downloads. For newer installers, portable builds, source archives, and checksums, see the [latest GitHub release](https://github.com/reamnet/HWAutoClick/releases/latest).
 
 | Download | Contents |
 |---|---|
@@ -22,7 +22,7 @@ Get-FileHash .\HWAC-win-x64.zip -Algorithm SHA256
 Get-Content .\HWAC-win-x64.zip.sha256
 ```
 
-Compare the hash strings. To rebuild archives, use `scripts/package.py` or `scripts/package.ps1` and `python scripts/package-source.py`; documented dependency paths and requirements are in the [validation report](../docs/validation.md). Copy rebuilt ZIPs and their matching checksum files into this directory when deliberately updating the downloadable build. Generated `artifacts/`, `bin/`, and `obj/` remain ignored.
+Compare the hash strings. To rebuild archives, use `scripts/package.py` or `scripts/package.ps1` and `python scripts/package-source.py`; documented dependency paths and requirements are in the [validation report](../docs/validation.md). Generated `artifacts/`, `bin/`, and `obj/` remain ignored.
 
 The current app includes pull-down smoothing (4 ms target updates and gradual time-based variation). Install/update the app; no firmware reflash is needed for this change. Actual Windows timing and physical smoothness still need on-PC validation.
 

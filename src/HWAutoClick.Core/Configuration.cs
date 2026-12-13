@@ -37,6 +37,20 @@ public sealed class KeyBinding : INotifyPropertyChanged
         get => (MaxIntervalMs - MinIntervalMs) / 2;
         set { double center = (MinIntervalMs + MaxIntervalMs) / 2; minimumInterval = center - value; maximumInterval = center + value; RangeChanged(); }
     }
+    public bool TryAddRepeatVariance(int clickDurationMs)
+    {
+        double interval = MinIntervalMs;
+        if (Action is not (MouseAction.RepeatLeft or MouseAction.RepeatRight) ||
+            clickDurationMs is < 1 or > 1000 || !double.IsFinite(interval) ||
+            interval != MaxIntervalMs || interval < clickDurationMs + 1 || interval > 10000)
+            return false;
+
+        double variance = interval * 0.10;
+        minimumInterval = Math.Max(clickDurationMs + 1, interval - variance);
+        maximumInterval = Math.Min(10000, interval + variance);
+        RangeChanged();
+        return true;
+    }
     public event PropertyChangedEventHandler? PropertyChanged;
     private void RangeChanged()
     {
@@ -107,6 +121,7 @@ public sealed class Settings
     public bool DebugLogging { get; set; }
     public int StartupDelaySeconds { get; set; } = 30;
     public int ClickDurationMs { get; set; } = 5;
+    public bool CursorWiggle { get; set; }
     public uint? DeviceId { get; set; }
     public string? LastPort { get; set; }
     public int ActiveProfile { get; set; }
