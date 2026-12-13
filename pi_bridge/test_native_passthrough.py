@@ -1,3 +1,4 @@
+import errno
 from pathlib import Path
 import tempfile
 import threading
@@ -49,6 +50,16 @@ class NativePassthroughTests(unittest.TestCase):
         usb.control.assert_not_called()
         stall.assert_called_once_with(9, False, 0)
 
+    def test_vendor_set_idle_stall_is_acknowledged_without_suppressing_other_stalls(self):
+        usb = Mock()
+        usb.control.side_effect = native.USBError("Receiver USB control transfer", native.PIPE)
+        with patch.object(native.os, "read", return_value=b"") as read, patch.object(native, "stall") as stall:
+            native.forward_control(usb, 9, (0x21, 0x0A, 0, 2, 0))
+            read.assert_called_once_with(9, 0)
+            stall.assert_not_called()
+            native.forward_control(usb, 9, (0x21, 0x0A, 0, 1, 0))
+            stall.assert_called_once_with(9, False, 0)
+
     def test_interrupt_relay_preserves_payload_and_stops_cleanly(self):
         usb = Mock()
         usb.interrupt_in.side_effect = (None, b"\x01\x02\x03")
@@ -58,18 +69,22 @@ class NativePassthroughTests(unittest.TestCase):
         self.assertEqual([call.args for call in usb.interrupt_in.call_args_list], [(0x81, 8), (0x81, 8)])
         write.assert_called_once_with(9, b"\x01\x02\x03")
 
-    def test_configuration_acknowledges_windows_and_starts_three_relays(self):
+    def test_configuration_starts_three_relays_and_recovers_from_ep0_halts(self):
         actual = receiver_descriptors()
         layout = receiver_layout(actual)
         config = native.EVENT.pack(native.SETUP.pack(0, 9, 1, 0, 0), 3)
+        report_request = native.EVENT.pack(native.SETUP.pack(0x81, 6, 0x2200, 2, 54), 3)
         disconnect = native.EVENT.pack(bytes(8), 2)
         with tempfile.TemporaryDirectory() as directory:
             mount = Path(directory)
             with (
                 patch.object(native.os, "open", side_effect=(20, 21, 22, 23)) as open_node,
                 patch.object(native.os, "close") as close_node,
-                patch.object(native.os, "read", side_effect=(config, b"", disconnect)) as read,
+                patch.object(native.os, "read", side_effect=(
+                    config, b"", report_request, OSError(errno.EL2HLT, "Halted"), report_request, disconnect,
+                )) as read,
                 patch.object(native, "write_exact") as write,
+                patch.object(native, "forward_control", side_effect=(OSError(errno.EL2HLT, "Halted"), None)) as forward,
                 patch.object(native.threading, "Thread") as thread,
                 patch.object(native.select, "select", return_value=([20], [], [])),
             ):
@@ -79,6 +94,7 @@ class NativePassthroughTests(unittest.TestCase):
         self.assertEqual(read.call_args_list[1].args, (20, 0))
         self.assertEqual(write.call_count, 4)
         self.assertEqual(thread.call_count, 3)
+        self.assertEqual(forward.call_count, 2)
         self.assertEqual([call.args[0] for call in close_node.call_args_list], [20, 21, 22, 23])
 
 

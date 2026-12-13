@@ -3,6 +3,7 @@
 import ctypes as c
 
 TIMEOUT = -7
+PIPE = -9
 
 
 class USBError(Exception):

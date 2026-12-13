@@ -14,7 +14,9 @@ from .gadgetfs_probe import (
     EVENT, GADGETFS_CONTROL_LIMIT, SETUP, receiver_layout, selected_receiver, stall, write_exact,
 )
 from .receiver_info import attribute
-from .usb_receiver import ReceiverUSB, USBError
+from .usb_receiver import PIPE, ReceiverUSB, USBError
+
+RECOVERABLE_EP0_ERRORS = (errno.EAGAIN, errno.EIDRM, errno.EL2HLT)
 
 
 def configuration_blob(descriptors):
@@ -74,6 +76,12 @@ def forward_control(usb, fd, setup):
     try:
         reply = usb.control(request_type, request, value, index, data)
     except USBError as error:
+        if error.code == PIPE and setup == (0x21, 0x0A, 0, 2, 0):
+            # Windows sends SET_IDLE(0) while opening the vendor HID interface.
+            # This receiver stalls it and already reports on change.
+            os.read(fd, 0)
+            print("Acknowledged SET_IDLE(0) locally on vendor HID interface 2.", flush=True)
+            return
         print(f"{error} Setup {request_type:02x}/{request:02x}, value {value:04x}, interface {index}.", flush=True)
         if incoming or not length:
             stall(fd, incoming, length)
@@ -114,40 +122,49 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds):
                 continue
             try:
                 data, kind = EVENT.unpack(os.read(ep0, EVENT.size))
-                if kind == 2:  # DISCONNECT
-                    print("Desktop USB disconnected. Stopping the experiment.", flush=True)
-                    break
-                if kind != 3:  # SETUP
-                    continue
-                setup = SETUP.unpack(data)
-                if setup[:2] == (0, 9):  # SET_CONFIGURATION
-                    if not endpoints and setup[2] == 0:
-                        os.read(ep0, 0)
-                        continue
-                    if endpoints or setup[2] != descriptors[23]:
-                        os.read(ep0, 0)
-                        print("Desktop changed USB configuration. Restart the experiment to reconnect.", flush=True)
-                        break
-                    for interface in layout:
-                        endpoint = interface["endpoint"]
-                        node = gadgetfs / f"ep{endpoint[2] & 0x0f}in"
-                        ep = os.open(node, os.O_RDWR | os.O_CLOEXEC)
-                        endpoints.append(ep)
-                        write_exact(ep, struct.pack("=I", 1) + endpoint)
-                    os.read(ep0, 0)
-                    for interface, ep in zip(layout, endpoints):
-                        thread = threading.Thread(
-                            target=relay_interrupt, args=(usb, interface["endpoint"], ep, stop), daemon=True,
-                        )
-                        thread.start()
-                        threads.append(thread)
-                    print("Windows configured the receiver; forwarding interrupt input on 81, 82 and 83.", flush=True)
-                else:
-                    forward_control(usb, ep0, setup)
             except OSError as error:
-                if error.errno in (errno.EAGAIN, errno.EIDRM):
+                if error.errno in RECOVERABLE_EP0_ERRORS:
+                    if error.errno == errno.EL2HLT:
+                        print("GadgetFS halted a control transaction while waiting for events. Continuing.", flush=True)
                     continue
                 raise
+            if kind == 2:  # DISCONNECT
+                print("Desktop USB disconnected. Stopping the experiment.", flush=True)
+                break
+            if kind != 3:  # SETUP
+                continue
+            setup = SETUP.unpack(data)
+            if setup[:2] != (0, 9):  # Other than SET_CONFIGURATION.
+                try:
+                    forward_control(usb, ep0, setup)
+                except OSError as error:
+                    if error.errno not in RECOVERABLE_EP0_ERRORS:
+                        raise
+                    request_type, request, value, index, length = setup
+                    print(f"GadgetFS interrupted setup {request_type:02x}/{request:02x}, "
+                          f"value {value:04x}, index {index}, {length} bytes ({error}). Continuing.", flush=True)
+                continue
+            if not endpoints and setup[2] == 0:
+                os.read(ep0, 0)
+                continue
+            if endpoints or setup[2] != descriptors[23]:
+                os.read(ep0, 0)
+                print("Desktop changed USB configuration. Restart the experiment to reconnect.", flush=True)
+                break
+            for interface in layout:
+                endpoint = interface["endpoint"]
+                node = gadgetfs / f"ep{endpoint[2] & 0x0f}in"
+                ep = os.open(node, os.O_RDWR | os.O_CLOEXEC)
+                endpoints.append(ep)
+                write_exact(ep, struct.pack("=I", 1) + endpoint)
+            os.read(ep0, 0)
+            for interface, ep in zip(layout, endpoints):
+                thread = threading.Thread(
+                    target=relay_interrupt, args=(usb, interface["endpoint"], ep, stop), daemon=True,
+                )
+                thread.start()
+                threads.append(thread)
+            print("Windows configured the receiver; forwarding interrupt input on 81, 82 and 83.", flush=True)
         if stop.is_set():
             raise OSError("An interrupt relay stopped. See the endpoint error above.")
         if not threads:
