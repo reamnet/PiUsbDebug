@@ -5,10 +5,38 @@ USB mouse or receiver ── USB-A ──> Raspberry Pi 4 ── USB-C data ─�
                                       │
                                    Ethernet
                                       │
-                               SSH settings tunnel
+                               Browser dashboard
 ```
 
-The Pi forwards relative movement, five buttons, and vertical scrolling in the default profile. The extended USB profile adds three more buttons and horizontal scrolling. The settings page can remap individual buttons and wheel directions, enable held repeat click with configurable timing, and enable pull-down while both physical main buttons are held. Automation starts off. The Pi runs these functions locally, so the Windows HWAC app is unnecessary for this mode. The bridge exposes its own standard HID mouse identity. Logitech G HUB, live DPI control, proprietary HID reports, and Windows keyboard triggers are outside this version. If the mouse supports onboard DPI profiles, set one with the mouse plugged directly into Windows before moving the receiver to the Pi.
+## Install the native Logitech bridge
+
+On Raspberry Pi OS, open an SSH shell on the Pi. Stop any foreground bridge with Ctrl+C. Download the installer and run it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/reamnet/PiUsbDebug/main/install-pi.sh -o "$HOME/piusbdebug-install.sh" &&
+  sudo bash "$HOME/piusbdebug-install.sh"
+```
+
+The installer installs the runtime packages, clones or fast-forwards `main` under `/root/PiUsbDebug`, prepares USB peripheral mode on a Pi 4 Model B, and enables the native relay at boot. It preserves existing settings, G8 profiles, and the dashboard password. When launched with `sudo`, it copies missing service settings from the invoking user's HWAC settings directory. On a fresh install, the relay automatically selects a single Logitech `046d:c547` receiver. A saved receiver selection takes precedence.
+
+If the installer reports that the USB device controller needs a reboot, run `sudo reboot` once. To let the installer reboot when needed, pass `--reboot` to the script. Keep the Logitech receiver connected to a Pi USB-A port and connect the Pi USB-C data connection to the Windows desktop.
+
+Visit `http://<pi-ip>:8765` from a device on your network. Sign in as `hwac` and read the generated password on the Pi with `sudo cat /root/.config/hwac-pi/web-password`. The network dashboard uses HTTP. Use it on a trusted network. Run `systemctl status hwac-native.service` to see whether the bridge is ready and `journalctl -u hwac-native.service -n 50 --no-pager` for startup details. Rerun the installer to update an existing installation.
+
+### Hardware compatibility
+
+The bridge needs USB host mode for the physical receiver and an independent USB peripheral port for the desktop. Linux must expose a USB device controller with ConfigFS and FunctionFS support.
+
+| Board | Native bridge suitability |
+| --- | --- |
+| Raspberry Pi 4 Model B | Tested with the Logitech C547 receiver. The installer sets up the boot overlay. |
+| Raspberry Pi 3B and 3B+ | Their micro-USB port supplies power, and their USB-A ports are host-only in the stock layout. |
+| Raspberry Pi Zero 2 W | Its one USB data port can serve either role. The stock board lacks a second independent data port. |
+| Other Linux boards | Possible with separate host and peripheral ports. Configure the device controller for that board first and verify its USB and FunctionFS behavior. |
+
+## Generic mouse bridge
+
+The generic bridge exposes a standard USB mouse and supports common mouse buttons, wheel remapping, repeat, and pull-down. Its extended USB profile adds three buttons and horizontal scrolling. The manual setup below is for this generic bridge. Use the native installer above to retain the Logitech receiver interface and G HUB support.
 
 ## Set up the Pi
 

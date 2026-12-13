@@ -164,15 +164,29 @@ def bind_test(gadgetfs, endpoints, report, seconds, udc_class=Path("/sys/class/u
         os.close(fd)
 
 
-def selected_receiver(config):
-    receiver = json.loads(config.read_text()).get("receiver")
-    if not receiver:
+def selected_receiver(config, *, discover=False, sys_usb=Path("/sys/bus/usb/devices")):
+    def is_receiver(device):
+        return tuple(attribute(device / attr).lower() for attr in ("idVendor", "idProduct")) == RECEIVER_ID
+
+    try:
+        receiver = json.loads(config.read_text()).get("receiver")
+    except FileNotFoundError:
+        if not discover:
+            raise
+        receiver = None
+    if receiver:
+        _, usb_device = usb_input_path(Path(receiver).resolve().name)
+        if usb_device is None or not is_receiver(usb_device):
+            raise ValueError("The configured mouse must be connected through the Logitech 046d:c547 receiver.")
+    elif discover:
+        receivers = [entry for entry in sys_usb.iterdir() if is_receiver(entry)]
+        if not receivers:
+            raise ValueError("Waiting for a Logitech 046d:c547 receiver on a Pi USB-A port.")
+        if len(receivers) > 1:
+            raise ValueError("Multiple Logitech 046d:c547 receivers found. Select one in the receiver settings.")
+        usb_device = receivers[0].resolve(strict=True)
+    else:
         raise ValueError("Select the receiver in bridge settings first.")
-    _, usb_device = usb_input_path(Path(receiver).resolve().name)
-    if usb_device is None or tuple(attribute(usb_device / attr).lower() for attr in (
-        "idVendor", "idProduct",
-    )) != RECEIVER_ID:
-        raise ValueError("The configured mouse must be connected through the Logitech 046d:c547 receiver.")
     if attribute(usb_device / "speed") != "12":
         raise ValueError("This experiment expects the C547 receiver's full-speed USB connection.")
     return usb_device

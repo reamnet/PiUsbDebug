@@ -380,7 +380,7 @@ def main():
     if args.forever and (not args.connect or args.backend != "functionfs"):
         parser.error("--forever requires --backend functionfs and --connect")
     try:
-        device = selected_receiver(args.config)
+        device = selected_receiver(args.config, discover=True)
         descriptors = (device / "descriptors").read_bytes()
         layout = receiver_layout(descriptors)
         if any(item["report_length"] > GADGETFS_CONTROL_LIMIT for item in layout):

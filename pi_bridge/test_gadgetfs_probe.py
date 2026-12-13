@@ -13,6 +13,34 @@ REPORT = bytes.fromhex("05 01 09 02 a1 01 c0")
 
 
 class GadgetFSProbeTests(unittest.TestCase):
+    def test_native_discovery_uses_one_c547_without_creating_a_config_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = root / "settings.json"
+            usb = root / "usb"
+            usb.mkdir()
+            with self.assertRaisesRegex(ValueError, "Waiting for a Logitech"):
+                probe.selected_receiver(config, discover=True, sys_usb=usb)
+
+            def receiver(port):
+                device = usb / port
+                device.mkdir()
+                for name, value in (("idVendor", "046d"), ("idProduct", "c547"), ("speed", "12")):
+                    (device / name).write_text(value)
+                return device
+
+            first = receiver("1-1")
+            self.assertEqual(probe.selected_receiver(config, discover=True, sys_usb=usb), first)
+            self.assertFalse(config.exists())
+            second = receiver("1-2")
+            with self.assertRaisesRegex(ValueError, "Multiple Logitech"):
+                probe.selected_receiver(config, discover=True, sys_usb=usb)
+
+            config.write_text('{"receiver":"/dev/input/event7"}')
+            with patch.object(probe, "usb_input_path", return_value=(None, second)) as resolve:
+                self.assertEqual(probe.selected_receiver(config, discover=True, sys_usb=usb), second)
+                resolve.assert_called_once_with("event7")
+
     def test_receiver_layout_preserves_three_interrupt_endpoints(self):
         config, _ = probe.make_probe_configuration(ENDPOINTS, 72)
         # Gadgets use config then device; sysfs lists device then config.
