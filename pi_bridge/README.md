@@ -197,6 +197,22 @@ If movement stutters in native mapping mode, move the mouse continuously for a f
 
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
+#### Start the native relay at boot
+
+After the timed FunctionFS test works, stop it with Ctrl+C. From the root shell on the Pi, install the systemd unit once:
+
+```bash
+cd /root/PiUsbDebug
+git pull --ff-only origin main
+install -m 0644 pi_bridge/hwac-native.service /etc/systemd/system/hwac-native.service
+systemctl daemon-reload
+systemctl enable --now hwac-native.service
+```
+
+The unit uses `/root/PiUsbDebug` and `/root/.config/hwac-pi/settings.json`. If you ran the working test from a different checkout or used `--config`, set `WorkingDirectory` and the `--config` path in the installed unit to match. The relay loads `settings.native-repeat.json` next to the selected settings file, so the G8 controls saved through the web page apply at boot. The SSH settings tunnel still uses port 8765.
+
+The service runs without a timer. It waits for Windows to connect, and systemd restarts it after five seconds when the relay exits after a USB disconnect or a receiver error. Use `systemctl status hwac-native.service` to check it and `journalctl -u hwac-native.service -f` for live logs. After pulling a code update, apply it with `systemctl restart hwac-native.service`. Use `systemctl disable --now hwac-native.service` to stop it and remove automatic startup.
+
 ## Replace the USB descriptor after an update
 
 If Windows reports Device Manager Code 10 and says the HID Report Descriptor failed validation, stop the Python service with Ctrl+C, then update and rebind the gadget from the Pi checkout. Rebinding disconnects and reconnects the USB function, so the desktop can read the updated descriptor without a Pi reboot.

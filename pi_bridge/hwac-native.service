@@ -1,0 +1,19 @@
+[Unit]
+Description=HWAC native Logitech mouse bridge
+Wants=sys-kernel-config.mount
+After=sys-kernel-config.mount
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=root
+WorkingDirectory=/root/PiUsbDebug
+ExecStartPre=/usr/bin/env modprobe libcomposite
+ExecStart=/usr/bin/python3 -m pi_bridge.native_passthrough --backend functionfs --connect --forever --enable-mappings --config /root/.config/hwac-pi/settings.json
+Restart=always
+RestartSec=5s
+KillMode=mixed
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=multi-user.target

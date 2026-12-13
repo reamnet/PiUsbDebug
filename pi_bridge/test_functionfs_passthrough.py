@@ -47,9 +47,42 @@ class FunctionFSPassthroughTests(unittest.TestCase):
             patch.object(backend, "start_interrupt_relays", side_effect=lambda *args: threads.append(started)),
         ):
             backend.run_functionfs(9, [10, 11, 12], receiver_layout(actual), usb, 5, False,
-                                   threading.Event(), threads, {})
+                                   threading.Event(), threads, {}, shutdown=threading.Event())
         self.assertEqual([call.args for call in read.call_args_list], [(9, 12), (9, 12), (9, 7), (9, 12)])
         usb.control.assert_called_once_with(0x21, 9, 0x0210, 2, payload)
+
+    def test_continuous_relay_waits_for_windows_then_exits_on_disconnect(self):
+        enable = backend.FUNCTIONFS_EVENT.pack(bytes(8), backend.FUNCTIONFS_ENABLE)
+        disable = backend.FUNCTIONFS_EVENT.pack(bytes(8), backend.FUNCTIONFS_DISABLE)
+        layout = receiver_layout(descriptors_with_interface_strings())
+        threads = []
+        with (
+            patch.object(backend.time, "monotonic") as clock,
+            patch.object(backend.os, "read", side_effect=(enable, disable)),
+            patch.object(backend.select, "select", side_effect=[([], [], [])] * 3 + [([9], [], [])] * 2) as select,
+            patch.object(backend, "start_interrupt_relays", side_effect=lambda *args: threads.append(Mock())) as start,
+        ):
+            backend.run_functionfs(9, [10, 11, 12], layout, Mock(), None, False, threading.Event(), threads,
+                                   {}, shutdown=threading.Event())
+        clock.assert_not_called()
+        start.assert_called_once()
+        self.assertEqual([call.args[-1] for call in select.call_args_list], [0.1] * 5)
+
+    def test_continuous_relay_can_shut_down_before_windows_connects(self):
+        shutdown = threading.Event()
+
+        def request_stop(*_args):
+            shutdown.set()
+            return [9], [], []
+
+        layout = receiver_layout(descriptors_with_interface_strings())
+        with (
+            patch.object(backend.select, "select", side_effect=request_stop),
+            patch.object(backend.os, "read") as read,
+        ):
+            backend.run_functionfs(9, [10, 11, 12], layout, Mock(), None, False, threading.Event(), [], {},
+                                   shutdown=shutdown)
+        read.assert_not_called()
 
     def test_string_descriptor_reads_real_utf16_and_rejects_invalid_length(self):
         usb = Mock()

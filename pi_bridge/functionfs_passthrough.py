@@ -5,6 +5,7 @@ import errno
 import os
 from pathlib import Path
 import select
+import signal
 import struct
 import subprocess
 import tempfile
@@ -91,10 +92,14 @@ def setup_gadget(root, descriptors, get_string, language, stack):
     return config, directory(root / "functions" / f"ffs.{GADGET_NAME}")
 
 
-def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, report_counts, repeat=None):
-    deadline = time.monotonic() + seconds
-    while not stop.is_set() and (remaining := deadline - time.monotonic()) > 0:
-        if not select.select([ep0], [], [], min(remaining, 0.1))[0]:
+def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, report_counts, repeat=None,
+                   *, shutdown):
+    deadline = None if seconds is None else time.monotonic() + seconds
+    while not (stop.is_set() or shutdown.is_set()):
+        wait = 0.1 if deadline is None else min(deadline - time.monotonic(), 0.1)
+        if wait <= 0:
+            break
+        if not select.select([ep0], [], [], wait)[0] or shutdown.is_set():
             continue
         try:
             data, kind = FUNCTIONFS_EVENT.unpack(os.read(ep0, FUNCTIONFS_EVENT.size))
@@ -106,7 +111,7 @@ def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, r
             start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts, trace, repeat)
             print("Windows enabled the FunctionFS receiver interfaces.", flush=True)
         elif kind in (FUNCTIONFS_DISABLE, FUNCTIONFS_UNBIND) and threads:
-            print("Windows disabled the receiver interfaces. Stopping the experiment.", flush=True)
+            print("Windows disabled the receiver interfaces. Disconnecting the relay.", flush=True)
             break
         elif kind == FUNCTIONFS_SETUP:
             setup = SETUP.unpack(data)
@@ -119,6 +124,8 @@ def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, r
                 if error.errno not in (*RECOVERABLE_EP0_ERRORS, errno.ECONNRESET) and not isinstance(error, TimeoutError):
                     raise
                 print(f"FunctionFS interrupted setup {setup_details(setup)} ({error}). Continuing.", flush=True)
+    if shutdown.is_set():
+        return
     if stop.is_set():
         raise OSError("An interrupt relay stopped. See the endpoint error above.")
     if not threads:
@@ -145,9 +152,18 @@ def passthrough_functionfs(controller, descriptors, layout, usb, seconds, trace,
     blob, string_blob = function_descriptors(descriptors, get_string, language)
     root = Path("/sys/kernel/config/usb_gadget") / GADGET_NAME
     stop = threading.Event()
+    shutdown = threading.Event()
     threads = []
     report_counts = {}
+
+    def request_shutdown(_signum, _frame):
+        shutdown.set()
+
     with ExitStack() as stack:
+        # Let systemd and Ctrl+C request cleanup without interrupting setup or teardown.
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous = signal.signal(signum, request_shutdown)
+            stack.callback(signal.signal, signum, previous)
         config, function = setup_gadget(root, descriptors, get_string, language, stack)
         mount = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="hwac-functionfs-", dir="/run")))
         subprocess.run(["mount", "-t", "functionfs", GADGET_NAME, str(mount)], check=True)
@@ -165,9 +181,11 @@ def passthrough_functionfs(controller, descriptors, layout, usb, seconds, trace,
             stack.callback(os.close, fd)
             endpoints.append(fd)
         (root / "UDC").write_text(controller + "\n")
-        print(f"FunctionFS native receiver experiment active for {seconds:g} seconds. Ctrl+C stops it.", flush=True)
         try:
-            run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, report_counts, repeat)
+            duration = "without a time limit" if seconds is None else f"for {seconds:g} seconds"
+            print(f"FunctionFS native receiver relay active {duration}. Ctrl+C stops it.", flush=True)
+            run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, report_counts, repeat,
+                           shutdown=shutdown)
         finally:
             stop.set()
             (root / "UDC").write_text("\n")

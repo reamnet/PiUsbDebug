@@ -13,7 +13,7 @@ from .logitech_controls import HEADER
 from .native_mouse import mouse_report
 from .native_passthrough import forward_control, relay_mapped_mouse
 from .native_repeat import NativeRepeat, RepeatSettings, repeat_settings
-from .service import serve
+from .service import State, serve
 
 # Numbered mouse input with 16 buttons, packed 12-bit X/Y, and two 8-bit
 # scroll axes. Report 3 is separate, with bytes that could match the mouse.
@@ -265,7 +265,8 @@ class NativeRepeatTests(unittest.TestCase):
                     self.assertEqual(repeat.state.settings.trigger, "G7")
                     self.assertEqual(repeat.state.settings.steps(), [("Left", 20, 50), ("Middle", 25, 40)])
                     browser.close()
-            self.assertTrue(config.exists())
+            restarted = State(config, RepeatSettings)
+            self.assertEqual(restarted.settings, repeat.state.settings)
 
 
 if __name__ == "__main__":

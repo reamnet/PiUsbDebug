@@ -360,7 +360,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, default=Path.home() / ".config/hwac-pi/settings.json")
     parser.add_argument("--gadgetfs", type=Path, default=Path("/run/hwac-gadgetfs"))
-    parser.add_argument("--seconds", type=int, choices=range(5, 181), metavar="5-180", default=90)
+    duration = parser.add_mutually_exclusive_group()
+    duration.add_argument("--seconds", type=int, choices=range(5, 181), metavar="5-180", default=90)
+    duration.add_argument("--forever", action="store_true", help="Run FunctionFS without a time limit")
     parser.add_argument("--connect", action="store_true", help="Claim the receiver and attach it to Windows")
     parser.add_argument("--backend", choices=("gadgetfs", "functionfs"), default="gadgetfs")
     parser.add_argument("--trace-hidpp", action="store_true", help="Log vendor command and reply headers without payloads")
@@ -370,6 +372,8 @@ def main():
     args = parser.parse_args()
     if args.enable_mappings and (not args.connect or args.backend != "functionfs"):
         parser.error("--enable-mappings requires --backend functionfs and --connect")
+    if args.forever and (not args.connect or args.backend != "functionfs"):
+        parser.error("--forever requires --backend functionfs and --connect")
     try:
         device = selected_receiver(args.config)
         descriptors = (device / "descriptors").read_bytes()
@@ -414,7 +418,8 @@ def main():
                           f"buttons {', '.join(mouse.buttons)}.", flush=True)
                     mapping = repeat_settings(args.config.with_suffix(".native-repeat.json"), args.port, mouse)
                 with mapping as repeat:
-                    passthrough_functionfs(controllers[0].name, descriptors, layout, usb, args.seconds,
+                    seconds = None if args.forever else args.seconds
+                    passthrough_functionfs(controllers[0].name, descriptors, layout, usb, seconds,
                                            args.trace_hidpp, repeat)
             else:
                 passthrough(args.gadgetfs, controllers[0].name, descriptors, layout, usb, args.seconds, args.trace_hidpp)
