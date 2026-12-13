@@ -101,6 +101,39 @@ ls -l /dev/raw-gadget
 
 A missing `/dev/raw-gadget` node can mean the module is unloaded or unavailable. The commands above only inspect the system and can be run while the mouse bridge is active. A native experiment will need exclusive use of the Pi's USB device controller and should first verify ordinary mouse input and G HUB traffic with all interception off.
 
+#### Try the three-interface GadgetFS probe
+
+For Pi kernels with GadgetFS, start with the read-only command while the regular bridge is running:
+
+```bash
+cd ~/PiUsbDebug
+python3 -m pi_bridge.gadgetfs_probe
+```
+
+It reads the selected C547 receiver's configuration from Linux and reports its interface endpoints and HID report descriptor lengths. GadgetFS has a 256-byte control transfer limit which can prevent forwarding a longer descriptor.
+
+If the read-only check succeeds, keep another mouse directly attached to Windows, leave the receiver on the Pi's USB-A port, and stop the regular bridge with Ctrl+C. Run the following as root on the Pi:
+
+```bash
+bash pi_bridge/gadget.sh stop
+modprobe gadgetfs
+mkdir -p /run/hwac-gadgetfs
+mount -t gadgetfs gadgetfs /run/hwac-gadgetfs
+python3 -m pi_bridge.gadgetfs_probe --bind-test
+```
+
+The 30-second probe uses the generic Linux gadget test ID and the receiver's three interrupt IN endpoint layouts. It exposes generic HID descriptors and never forwards traffic from the receiver. The useful result is the terminal reporting that the host configured endpoints 81, 82, and 83 and read all three HID report descriptors. This tests GadgetFS enumeration independently of Logitech traffic and is not a G HUB test.
+
+When the probe exits, restore the working bridge:
+
+```bash
+umount /run/hwac-gadgetfs
+bash pi_bridge/gadget.sh start 0x1d6b 0x0104
+python3 -m pi_bridge.service
+```
+
+If you were using the extended profile, add `--extended` to the start command again. For a non-root bridge account, restore that account's access to the recreated `/dev/hidgN` node before launching the service.
+
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
 ## Replace the USB descriptor after an update
@@ -137,4 +170,4 @@ For an update that changes only the Python bridge, stop it with Ctrl+C and run `
 
 ## Validation
 
-From the repository root, run `python3 -m unittest pi_bridge.test_bridge` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, and settings. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
+From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, and simulated GadgetFS enumeration. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
