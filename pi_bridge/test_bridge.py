@@ -14,7 +14,8 @@ from types import SimpleNamespace
 import unittest
 from urllib.parse import urlencode
 
-from .bridge import BUTTONS, MAX_REPORTS, MouseBridge, Settings, motion_reports
+from .bridge import BUTTONS, INPUT_BUTTONS, MAX_REPORTS, MouseBridge, Settings, motion_reports
+from .receiver_info import usb_receiver_info
 from .service import State, run_bridge, serve, usb_report
 from .timing import MotionTiming
 
@@ -168,6 +169,32 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(report.data, bytes([0, 5, 0, 0, 0]))
         self.assertEqual(report.motion_read_at, 1)
 
+    def test_remapped_buttons_keep_independent_hold_ownership(self):
+        bridge = self.new_bridge(button_map={"BTN_LEFT": "Right", "BTN_SIDE": "Right", "BTN_MIDDLE": "Ignore"})
+        bridge.frame(1 | 4 | 8, (0, 0, 0, 0), 1, True)
+        bridge.frame(4 | 8, (0, 0, 0, 0), 1.01, True)
+        bridge.frame(4, (0, 0, 0, 0), 1.02, True)
+        self.assertEqual([report.data for report in bridge.reports], [bytes([2, 0, 0, 0, 0]), bytes(5)])
+
+    def test_extended_button_can_scroll_and_wheel_inputs_can_be_remapped(self):
+        extra = 1 << INPUT_BUTTONS.index("BTN_TRIGGER_HAPPY1")
+        bridge = self.new_bridge(
+            button_map={"BTN_TRIGGER_HAPPY1": "Scroll Left"},
+            wheel_map={"Up": "Right", "Down": "Ignore"},
+        )
+        bridge.frame(extra, (0, 0, 0, 0), 1, True)
+        self.assertEqual(bridge.reports.popleft().data, bytes([0, 0, 0, 0, 255]))
+        bridge.frame(extra, (0, 0, 3, 0), 1.01, True)
+        bridge.frame(0, (0, 0, -2, 0), 1.02, True)
+        self.assertEqual([report.data for report in bridge.reports], [bytes([0, 0, 0, 0, 3])])
+
+    def test_repeat_cannot_start_against_its_remapped_physical_hold(self):
+        with self.assertRaisesRegex(ValueError, "trigger suppression"):
+            Settings(repeat=True, button_map={"BTN_SIDE": "Left"}).validate()
+        bridge = self.new_bridge(repeat=True, suppress_trigger=True, button_map={"BTN_SIDE": "Scroll Left"})
+        bridge.frame(8, (0, 0, 0, 0), 1, True)
+        self.assertEqual(bridge.reports.popleft().data, bytes([1, 0, 0, 0, 0]))
+
     def test_motion_timing_ignores_idle_and_never_mixes_clocks(self):
         timing = MotionTiming()
         timing.received(10.000, 10.001, True)
@@ -205,19 +232,23 @@ class ConfigurationTests(unittest.TestCase):
                     self.assertEqual(response.status, 403)
                     response.read()
                     self.assertFalse(config.exists())
-                    form.update(csrf=token, repeat=1)
+                    form.update(csrf=token, repeat=1, map_BTN_LEFT="Right", wheel_Up="Ignore")
                     connection.request("POST", "/", urlencode(form))
                     response = connection.getresponse()
                     self.assertEqual(response.status, 303)
                     response.read()
                     self.assertTrue(json.loads(config.read_text())["repeat"])
                     self.assertTrue(State(config).settings.repeat)
+                    self.assertEqual(State(config).settings.button_map, {"BTN_LEFT": "Right"})
+                    self.assertEqual(State(config).settings.wheel_map, {"Up": "Ignore"})
                     form["hold_max"] = 110
                     connection.request("POST", "/", urlencode(form))
                     response = connection.getresponse()
                     self.assertEqual(response.status, 400)
                     response.read()
-                    self.assertEqual(State(config).settings, replace(Settings(), repeat=True))
+                    self.assertEqual(State(config).settings, replace(
+                        Settings(), repeat=True, button_map={"BTN_LEFT": "Right"}, wheel_map={"Up": "Ignore"}
+                    ))
                 finally:
                     connection.close()
                     server.shutdown()
@@ -305,6 +336,32 @@ class DeviceLoopTests(unittest.TestCase):
         finally:
             os.close(event_fd)
             os.close(notify)
+
+
+class ReceiverInfoTests(unittest.TestCase):
+    def test_selected_event_finds_both_usb_interfaces_without_reading_a_serial(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            usb = root / "1-3"
+            input_device = usb / "1-3:1.1" / "0003" / "input" / "input9"
+            input_device.mkdir(parents=True)
+            entry = root / "event9"
+            entry.mkdir()
+            (entry / "device").symlink_to(input_device)
+            (usb / "idVendor").write_text("046d")
+            (usb / "idProduct").write_text("c539")
+            (usb / "product").write_text("Logitech USB Receiver")
+            (usb / "serial").write_text("private-serial")
+            for number in ("00", "01"):
+                interface = usb / f"1-3:1.{int(number)}"
+                interface.mkdir(exist_ok=True)
+                (interface / "bInterfaceNumber").write_text(number)
+                (interface / "bInterfaceClass").write_text("03")
+            details = "\n".join(usb_receiver_info("event9", root))
+            self.assertIn("046d:c539", details)
+            self.assertIn("Interface 00", details)
+            self.assertIn("Interface 01 (selected mouse input)", details)
+            self.assertNotIn("private-serial", details)
 
 
 if __name__ == "__main__":

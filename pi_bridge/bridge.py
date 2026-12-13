@@ -1,10 +1,15 @@
 """Mouse state and timing shared by the Pi service and host-side tests."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import struct
 
 BUTTONS = ("Left", "Right", "Middle", "Side", "Extra", "Forward", "Back", "Task")
+INPUT_BUTTONS = tuple("BTN_" + name.upper() for name in BUTTONS) + (
+    tuple(f"BTN_{i}" for i in range(10)) + tuple(f"BTN_TRIGGER_HAPPY{i}" for i in range(1, 41))
+)
+WHEEL_DIRECTIONS = ("Up", "Down", "Right", "Left")
+SCROLL_ACTIONS = tuple(f"Scroll {direction}" for direction in WHEEL_DIRECTIONS)
 LEFT, RIGHT = 1, 2
 REPORT_SIZE = 5
 MAX_REPORTS = 8
@@ -31,11 +36,16 @@ class Settings:
     interval_max: int = 160
     pull_down: bool = False
     pull_speed: int = 30
+    button_map: dict[str, str] = field(default_factory=dict)
+    wheel_map: dict[str, str] = field(default_factory=dict)
 
     def validate(self):
-        if not (0 <= self.trigger < len(BUTTONS) and 0 <= self.output < len(BUTTONS)):
+        if not (0 <= self.trigger < len(INPUT_BUTTONS) and 0 <= self.output < len(BUTTONS)):
             raise ValueError("Select valid trigger and output buttons.")
-        if self.repeat and self.trigger == self.output and not self.suppress_trigger:
+        target = self.button_map.get(INPUT_BUTTONS[self.trigger]) if isinstance(self.button_map, dict) else None
+        if self.repeat and not self.suppress_trigger and (
+            target == BUTTONS[self.output] or (target is None and self.trigger == self.output)
+        ):
             raise ValueError("Enable trigger suppression to repeat the same button you hold.")
         if not 1 <= self.hold_min <= self.hold_max <= 1000:
             raise ValueError("Enter an ordered hold range from 1 to 1000 ms.")
@@ -43,7 +53,31 @@ class Settings:
             raise ValueError("The repeat interval needs 1 ms of release time after the longest hold.")
         if not 1 <= self.pull_speed <= 1000:
             raise ValueError("Pull-down speed must be 1–1000 counts per second.")
+        if not isinstance(self.button_map, dict) or any(
+            key not in INPUT_BUTTONS or value not in (*BUTTONS, *SCROLL_ACTIONS, "Ignore")
+            for key, value in self.button_map.items()
+        ):
+            raise ValueError("Select valid mouse button mappings.")
+        if not isinstance(self.wheel_map, dict) or any(
+            key not in WHEEL_DIRECTIONS or value not in (*WHEEL_DIRECTIONS, "Ignore")
+            for key, value in self.wheel_map.items()
+        ):
+            raise ValueError("Select valid wheel mappings.")
         return self
+
+
+def pressed_buttons(mask):
+    while mask:
+        bit = mask & -mask
+        yield bit.bit_length() - 1
+        mask ^= bit
+
+
+def add_wheel(axes, direction, steps):
+    if direction in ("Up", "Down"):
+        axes[2] += steps if direction == "Up" else -steps
+    elif direction in ("Right", "Left"):
+        axes[3] += steps if direction == "Right" else -steps
 
 
 def motion_reports(buttons, axes):
@@ -93,7 +127,35 @@ class MouseBridge:
         buttons = self.physical
         if self.settings.repeat and self.settings.suppress_trigger:
             buttons &= ~(1 << self.settings.trigger)
-        return buttons | self.generated
+        if not self.settings.button_map:
+            return (buttons & 0xFF) | self.generated
+        output = self.generated
+        for i in pressed_buttons(buttons):
+            target = self.settings.button_map.get(INPUT_BUTTONS[i])
+            if target is None and i < len(BUTTONS):
+                output |= 1 << i
+            elif target in BUTTONS:
+                output |= 1 << BUTTONS.index(target)
+        return output
+
+    def mapped_axes(self, axes, newly_pressed):
+        if not self.settings.button_map and not self.settings.wheel_map:
+            return axes
+        x, y, vertical, horizontal = axes
+        output = [x, y, 0, 0]
+        if vertical:
+            direction = "Up" if vertical > 0 else "Down"
+            add_wheel(output, self.settings.wheel_map.get(direction, direction), abs(vertical))
+        if horizontal:
+            direction = "Right" if horizontal > 0 else "Left"
+            add_wheel(output, self.settings.wheel_map.get(direction, direction), abs(horizontal))
+        if self.settings.repeat and self.settings.suppress_trigger:
+            newly_pressed &= ~(1 << self.settings.trigger)
+        for i in pressed_buttons(newly_pressed):
+            target = self.settings.button_map.get(INPUT_BUTTONS[i])
+            if target in SCROLL_ACTIONS:
+                add_wheel(output, target.removeprefix("Scroll "), 1)
+        return output
 
     def emit(self, axes=(0, 0, 0, 0), motion_read_at=None):
         buttons = self.button_mask()
@@ -156,7 +218,7 @@ class MouseBridge:
         elif online and self.settings.pull_down and previous & chord != chord:
             self.pull_active = True
             self.last_tick = now
-        self.emit(axes, now if axes[0] or axes[1] else None)
+        self.emit(self.mapped_axes(axes, buttons & ~previous), now if axes[0] or axes[1] else None)
 
     def press(self, now):
         s = self.settings

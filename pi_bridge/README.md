@@ -8,7 +8,7 @@ USB mouse or receiver ── USB-A ──> Raspberry Pi 4 ── USB-C data ─�
                                SSH settings tunnel
 ```
 
-The Pi forwards relative movement, five buttons, and vertical scrolling in the default profile. The extended USB profile adds three more buttons and horizontal scrolling. The settings page can enable a held repeat click with configurable button hold and repeat intervals, and pull-down while both physical main buttons are held. Automation starts off. The Pi runs these functions locally, so the Windows HWAC app is unnecessary for this mode. The bridge exposes its own standard HID mouse identity. Logitech G HUB, live DPI control, proprietary HID reports, and Windows keyboard triggers are outside this version. If the mouse supports onboard DPI profiles, set one with the mouse plugged directly into Windows before moving the receiver to the Pi.
+The Pi forwards relative movement, five buttons, and vertical scrolling in the default profile. The extended USB profile adds three more buttons and horizontal scrolling. The settings page can remap individual buttons and wheel directions, enable held repeat click with configurable timing, and enable pull-down while both physical main buttons are held. Automation starts off. The Pi runs these functions locally, so the Windows HWAC app is unnecessary for this mode. The bridge exposes its own standard HID mouse identity. Logitech G HUB, live DPI control, proprietary HID reports, and Windows keyboard triggers are outside this version. If the mouse supports onboard DPI profiles, set one with the mouse plugged directly into Windows before moving the receiver to the Pi.
 
 ## Set up the Pi
 
@@ -20,11 +20,13 @@ The Pi forwards relative movement, five buttons, and vertical scrolling in the d
    dtoverlay=dwc2,dr_mode=peripheral
    ```
 
-4. On the Pi, plug the receiver into USB-A. In the `v3` checkout, install the event-device bindings and check that the USB device controller and receiver are present.
+4. On the Pi, plug the receiver into USB-A. Clone PiUsbDebug, install the event-device bindings, and check that the USB device controller and receiver are present.
 
    ```bash
    sudo apt update
-   sudo apt install python3-evdev
+   sudo apt install git python3-evdev
+   git clone --branch main --single-branch https://github.com/reamnet/PiUsbDebug.git ~/PiUsbDebug
+   cd ~/PiUsbDebug
    ls /sys/class/udc
    ls /dev/input/by-id/*-event-mouse /dev/input/by-path/*-event-mouse
    ```
@@ -60,6 +62,12 @@ The settings server listens on the Pi's loopback interface. SSH authenticates an
 
 To test repeat, enable it with **Side** as the trigger and **Left** as the output. The defaults request 40–60 ms holds and 110–160 ms between the start of successive clicks. Enable **Keep the trigger press on the Pi** to keep that physical button from reaching Windows while repeat is enabled. To test pull-down, enable it and hold both physical main buttons. Applying settings or reconnecting cancels active automation until a fresh physical trigger.
 
+### Map a Logitech G502 X Lightspeed RGB
+
+Under **Button and wheel mapping**, press one physical control and refresh the page to check **Last control**. Leave the settings form unapplied while identifying controls. Then choose an output for each row and select **Apply settings**. A button can pass through, do nothing, hold another mouse button, or send one wheel step when pressed. Each wheel direction can be forwarded, redirected, or ignored. Repeat continues to use the physical trigger button and pull-down continues to use the physical left/right chord.
+
+The selected Linux mouse interface determines which extra buttons are available. A DPI, profile, or other control handled inside the mouse or receiver might produce no Linux button event. If a button never appears, share the mouse model, the button you pressed, and **Receiver details** from the settings page. That panel identifies the selected USB interface and the other interfaces on the same receiver. Windows still sees the bridge's generic mouse at this stage.
+
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
 ## Replace the USB descriptor after an update
@@ -67,8 +75,8 @@ Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windo
 If Windows reports Device Manager Code 10 and says the HID Report Descriptor failed validation, stop the Python service with Ctrl+C, then update and rebind the gadget from the Pi checkout. Rebinding disconnects and reconnects the USB function, so the desktop can read the updated descriptor without a Pi reboot.
 
 ```bash
-cd ~/HWAutoClick
-git pull --ff-only origin v3
+cd ~/PiUsbDebug
+git pull --ff-only origin main
 sudo bash pi_bridge/gadget.sh stop
 sudo bash pi_bridge/gadget.sh start 0x1d6b 0x0104
 sudo chown "$USER" /dev/hidg0

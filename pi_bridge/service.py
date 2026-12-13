@@ -19,7 +19,8 @@ import threading
 import time
 from urllib.parse import parse_qs
 
-from .bridge import BUTTONS, MouseBridge, REPORT_SIZE, Settings
+from .bridge import BUTTONS, INPUT_BUTTONS, REPORT_SIZE, SCROLL_ACTIONS, WHEEL_DIRECTIONS, MouseBridge, Settings
+from .receiver_info import usb_receiver_info
 from .timing import MotionTiming
 
 # Linux EVIOCSCLOCKID = _IOW('E', 0xa0, int) on Raspberry Pi OS.
@@ -43,6 +44,9 @@ class State:
         self.settings = Settings(**json.loads(filename.read_text())).validate() if filename.exists() else Settings()
         self.status = "Starting bridge"
         self.timing = ()
+        self.receiver_info = ()
+        self.controls = ()
+        self.last_control = ""
         self.lock = threading.Lock()
 
     def save(self, settings):
@@ -65,14 +69,16 @@ class Receiver:
     def __init__(self, path, evdev):
         self.evdev = evdev
         codes = evdev.ecodes
-        self.keys = tuple(codes.ecodes["BTN_" + name.upper()] for name in BUTTONS)
+        self.keys = {codes.ecodes[name]: i for i, name in enumerate(INPUT_BUTTONS) if name in codes.ecodes}
         self.axis_codes = (codes.REL_X, codes.REL_Y, codes.REL_WHEEL, codes.REL_HWHEEL)
         self.device = evdev.InputDevice(path)
         self.monotonic_clock = False
         try:
-            relative = self.device.capabilities().get(codes.EV_REL, ())
+            capabilities = self.device.capabilities()
+            relative = capabilities.get(codes.EV_REL, ())
             if not all(code in relative for code in self.axis_codes[:2]):
                 raise ValueError("The selected receiver interface does not report relative X/Y.")
+            self.controls = tuple(INPUT_BUTTONS[self.keys[code]] for code in capabilities.get(codes.EV_KEY, ()) if code in self.keys)
             self.buttons = self.active_mask()
             try:
                 fcntl.ioctl(self.device.fd, EVIOCSCLOCKID, struct.pack("i", time.CLOCK_MONOTONIC))
@@ -84,10 +90,11 @@ class Receiver:
             raise
         self.axes = [0] * 4
         self.desynced = False
+        self.last_control = ""
 
     def active_mask(self):
         held = set(self.device.active_keys())
-        return sum(1 << index for index, code in enumerate(self.keys) if code in held)
+        return sum(1 << self.keys[code] for code in held if code in self.keys)
 
     def read(self, bridge, online, timing):
         codes = self.evdev.ecodes
@@ -111,13 +118,18 @@ class Receiver:
                             bridge.frame(self.buttons, self.axes, now, online)
                         self.axes = [0] * 4
                 elif not self.desynced and event.type == codes.EV_KEY and event.code in self.keys:
-                    mask = 1 << self.keys.index(event.code)
+                    index = self.keys[event.code]
+                    mask = 1 << index
                     if event.value == 1:
                         self.buttons |= mask
+                        self.last_control = INPUT_BUTTONS[index]
                     elif event.value == 0:
                         self.buttons &= ~mask
                 elif not self.desynced and event.type == codes.EV_REL and event.code in self.axis_codes:
-                    self.axes[self.axis_codes.index(event.code)] += event.value
+                    axis = self.axis_codes.index(event.code)
+                    self.axes[axis] += event.value
+                    if axis >= 2 and event.value:
+                        self.last_control = "Wheel " + WHEEL_DIRECTIONS[(axis - 2) * 2 + (event.value < 0)]
         except BlockingIOError:
             pass
 
@@ -153,6 +165,8 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                         reader = None
                     bridge.resync(0)
                     timing = MotionTiming()
+                    state.receiver_info = state.controls = ()
+                    state.last_control = ""
                     retry_receiver = 0.0
                     receiver_status = "Select a receiver in network settings."
                 bridge.configure(settings)
@@ -162,6 +176,9 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                     reader = Receiver(settings.receiver, evdev)
                     bridge.resync(reader.buttons)
                     timing = MotionTiming()
+                    state.controls = reader.controls
+                    state.last_control = ""
+                    state.receiver_info = usb_receiver_info(Path(settings.receiver).resolve().name)
                     receiver_status = f"Receiver ready: {reader.device.name}"
                 except (OSError, ValueError) as error:
                     receiver_status = f"Receiver unavailable: {error}"
@@ -216,10 +233,13 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
             if readable:
                 try:
                     reader.read(bridge, desktop_ready, timing)
+                    state.last_control = reader.last_control
                 except OSError as error:
                     reader.device.close()
                     reader = None
                     bridge.resync(0)
+                    state.receiver_info = state.controls = ()
+                    state.last_control = ""
                     receiver_status = f"Receiver disconnected: {error}"
             if gadget is None:
                 bridge.reports.clear()
@@ -275,13 +295,30 @@ def render_page(state, csrf, notice=""):
         selected = " selected" if device == s.receiver else ""
         devices += f'<option value="{esc(device)}"{selected}>{esc(Path(device).name)}</option>'
 
-    def button_select(field, label):
+    visible_buttons = [name for name in INPUT_BUTTONS if (
+        name in INPUT_BUTTONS[:len(BUTTONS)] or name in state.controls or name in s.button_map or
+        name == INPUT_BUTTONS[s.trigger]
+    )]
+
+    def button_label(name):
+        if name in INPUT_BUTTONS[:len(BUTTONS)]:
+            return f"{BUTTONS[INPUT_BUTTONS.index(name)]} ({name})"
+        return name
+
+    def button_select(field, label, choices):
         value = getattr(s, field)
         options = "".join(
-            f'<option value="{i}"{" selected" if i == value else ""}>{esc(name)}</option>'
-            for i, name in enumerate(BUTTONS)
+            f'<option value="{i}"{" selected" if i == value else ""}>{esc(name)}</option>' for i, name in choices
         )
         return f'<label>{label}<select name="{field}">{options}</select></label>'
+
+    def mapping_select(field, label, current, actions):
+        choices = (("", "Pass through"), *((action, action) for action in actions), ("Ignore", "Ignore"))
+        options = "".join(
+            f'<option value="{esc(option)}"{" selected" if option == current else ""}>{esc(text)}</option>'
+            for option, text in choices
+        )
+        return f'<label>{esc(label)}<select name="{esc(field)}">{options}</select></label>'
 
     def checkbox(field, label):
         checked = " checked" if getattr(s, field) else ""
@@ -299,20 +336,30 @@ body {{ max-width: 40rem; margin: 2rem auto; padding: 0 1rem }}
 fieldset {{ margin: 1rem 0; padding: 1rem; border: 1px solid; border-radius: .5rem }}
 label {{ display: block; margin: .6rem 0 }}
 select, input[type=number] {{ display: block; margin-top: .2rem; max-width: 100%; font: inherit }}
+pre {{ white-space: pre-wrap; overflow-wrap: anywhere }}
 button {{ font: inherit; padding: .6rem 1rem }}
 </style>
 <h1>HWAC Mouse Bridge</h1>
 <p>{esc(state.status)}</p>
 <details open><summary>Motion timing (median / 95th percentile / max)</summary>
 <ul>{"".join(f"<li>{esc(line)}</li>" for line in state.timing)}</ul></details>
+<details><summary>Receiver details</summary>
+<pre>{esc(chr(10).join(state.receiver_info) or "Connect and select a USB receiver.")}</pre>
+<p>Mouse buttons detected: {esc(", ".join(state.controls) or "None reported yet")}</p></details>
 {f'<p role="status">{esc(notice)}</p>' if notice else ''}
 <form method="post" action="/">
 <input type="hidden" name="csrf" value="{csrf}">
 <fieldset><legend>USB receiver</legend><label>Mouse input<select name="receiver">{devices}</select></label></fieldset>
+<fieldset><legend>Button and wheel mapping</legend>
+<p>Last control: {esc(state.last_control or "None yet")}. Use a button or wheel, then refresh to identify it.</p>
+<p>Forward, Back, Task, and horizontal scroll output require the extended USB profile.</p>
+{"".join(mapping_select("map_" + name, button_label(name), s.button_map.get(name, ""), (*BUTTONS, *SCROLL_ACTIONS)) for name in visible_buttons)}
+{"".join(mapping_select("wheel_" + name, "Wheel " + name.lower(), s.wheel_map.get(name, ""), WHEEL_DIRECTIONS) for name in WHEEL_DIRECTIONS)}
+</fieldset>
 <fieldset><legend>Repeat click</legend>
 {checkbox("repeat", "Enable repeat while the trigger is held")}
-{button_select("trigger", "Trigger button")}
-{button_select("output", "Button to click")}
+{button_select("trigger", "Trigger button", ((INPUT_BUTTONS.index(name), button_label(name)) for name in visible_buttons))}
+{button_select("output", "Button to click", enumerate(BUTTONS))}
 {checkbox("suppress_trigger", "Keep the trigger press on the Pi")}
 {number("hold_min", "Minimum hold (ms)", 1000)}
 {number("hold_max", "Maximum hold (ms)", 1000)}
@@ -366,7 +413,8 @@ def serve(state, port):
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= 4096:
                     raise ValueError("Invalid configuration request.")
-                data = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True, max_num_fields=16)
+                data = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True,
+                                max_num_fields=len(fields(Settings)) + len(INPUT_BUTTONS) + len(WHEEL_DIRECTIONS))
                 def value(name, default=""):
                     return data.get(name, [default])[0]
                 if not secrets.compare_digest(value("csrf"), csrf):
@@ -376,8 +424,19 @@ def serve(state, port):
                 if receiver and receiver != state.settings.receiver and receiver not in receivers():
                     raise ValueError("Select a connected mouse receiver.")
                 settings = {"receiver": receiver}
+                previous = state.settings
+                for field_name, prefix, names in (
+                    ("button_map", "map_", INPUT_BUTTONS), ("wheel_map", "wheel_", WHEEL_DIRECTIONS),
+                ):
+                    mapping = {}
+                    old = getattr(previous, field_name)
+                    for name in names:
+                        action = value(prefix + name, old.get(name, ""))
+                        if action:
+                            mapping[name] = action
+                    settings[field_name] = mapping
                 for field in fields(Settings):
-                    if field.name == "receiver":
+                    if field.name in settings:
                         continue
                     settings[field.name] = value(field.name) == "1" if field.type is bool else int(value(field.name))
                 state.save(Settings(**settings))
