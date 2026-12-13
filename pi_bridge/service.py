@@ -1,6 +1,7 @@
 """Raspberry Pi mouse bridge. Run with python3 -m pi_bridge.service."""
 
 import argparse
+from base64 import b64encode
 from dataclasses import asdict, fields
 import errno
 import fcntl
@@ -10,9 +11,11 @@ import json
 import os
 from pathlib import Path
 from random import Random
+import re
 import secrets
 import select
 import signal
+import socket
 import struct
 import tempfile
 import threading
@@ -53,7 +56,7 @@ class State:
         self.controls = ()
         self.last_control = ""
         self.logitech_status = ""
-        self.lock = threading.Lock()
+        self.lock = threading.RLock()
 
     def save(self, settings):
         settings.validate()
@@ -471,43 +474,80 @@ def update_settings(state, value):
     state.save(Settings(**settings))
 
 
-def serve(state, port, *, render=render_page, update=update_settings):
+def serve(state, port, *, render=render_page, update=update_settings, listen="127.0.0.1",
+          password=None, assets=None, json_routes=None, max_form_bytes=4096):
+    if listen != "127.0.0.1" and not password:
+        raise ValueError("A web password is required for network access.")
     csrf = secrets.token_urlsafe(32)
+    assets = assets or {}
+    json_routes = json_routes or {}
+    credentials = b"Basic " + b64encode(f"hwac:{password}".encode()) if password else None
 
     class Handler(BaseHTTPRequestHandler):
-        def respond(self, status, notice=""):
-            body = render(state, csrf, notice).encode()
-            self.send_response(status)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
+        def setup(self):
+            self.request.settimeout(5)
+            super().setup()
+
+        def log_request(self, code="-", size="-"):
+            if self.path != "/api/status" or code != 200:
+                super().log_request(code, size)
+
+        def send_content(self, code, content_type, body):
+            self.send_response(code)
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Frame-Options", "DENY")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(body)
 
-        def allowed(self):
-            return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+        def respond(self, code, notice=""):
+            self.send_content(code, "text/html; charset=utf-8", render(state, csrf, notice).encode())
+
+        def allowed(self, *, post=False):
+            host = self.headers.get("Host", "")
+            if listen == "127.0.0.1":
+                valid = host == f"127.0.0.1:{self.server.server_port}"
+            else:
+                port_suffix = f":{self.server.server_port}"
+                if self.server.server_port == 80:
+                    port_suffix = f"(?:{port_suffix})?"
+                valid = re.fullmatch(r"(?:[a-zA-Z0-9_.-]+|\[[a-fA-F0-9:.]+\])" + port_suffix, host)
+            if not valid or (post and self.headers.get("Origin") not in (None, f"http://{host}")):
+                self.send_error(403)
+                return False
+            if credentials is not None and not secrets.compare_digest(self.headers.get("Authorization", "").encode(), credentials):
+                self.send_response(401)
+                self.send_header("WWW-Authenticate", 'Basic realm="HWAC"')
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return False
+            return True
 
         def do_GET(self):
             if not self.allowed():
-                self.send_error(403)
+                return
             elif self.path not in ("/", "/?saved=1"):
-                self.send_error(404)
+                if self.path in assets:
+                    self.send_content(200, *assets[self.path])
+                elif self.path in json_routes:
+                    self.send_content(200, "application/json", json.dumps(json_routes[self.path]()).encode())
+                else:
+                    self.send_error(404)
             else:
                 self.respond(200, "Settings saved." if self.path != "/" else "")
 
         def do_POST(self):
-            origin = f"http://127.0.0.1:{self.server.server_port}"
-            if not self.allowed() or self.headers.get("Origin") not in (None, origin):
-                self.send_error(403)
+            if not self.allowed(post=True):
                 return
             if self.path != "/":
                 self.send_error(404)
                 return
-            self.connection.settimeout(5)
             try:
                 length = int(self.headers.get("Content-Length", "0"))
-                if not 0 < length <= 4096:
+                if not 0 < length <= max_form_bytes:
                     raise ValueError("Invalid configuration request.")
                 data = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True,
                                 max_num_fields=len(fields(Settings)) + len(INPUT_BUTTONS) + len(WHEEL_DIRECTIONS))
@@ -517,14 +557,22 @@ def serve(state, port, *, render=render_page, update=update_settings):
                     self.send_error(403)
                     return
                 update(state, value)
-            except (ValueError, OSError):
-                self.respond(400, "Settings rejected. Check the receiver, button choices, and timing ranges.")
+            except ValueError as error:
+                self.respond(400, str(error) or "Settings rejected.")
+                return
+            except OSError:
+                self.respond(500, "Could not save settings to the Pi.")
                 return
             self.send_response(303)
             self.send_header("Location", "/?saved=1")
             self.end_headers()
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    if ":" in listen:
+        class IPv6Server(ThreadingHTTPServer):
+            address_family = socket.AF_INET6
+
+        return IPv6Server((listen, port), Handler)
+    return ThreadingHTTPServer((listen, port), Handler)
 
 
 def main():

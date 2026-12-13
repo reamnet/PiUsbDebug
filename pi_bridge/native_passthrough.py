@@ -200,6 +200,8 @@ def relay_mapped_mouse(usb, endpoint, fd, stop, counts, repeat):
     pending = Queue(maxsize=MOUSE_QUEUE_SIZE)
     timing = MotionTiming()
     queue_waits = 0
+    repeat.state.native_timing = timing
+    repeat.state.report_counts = counts
 
     def receive():
         nonlocal queue_waits
@@ -216,6 +218,7 @@ def relay_mapped_mouse(usb, endpoint, fd, stop, counts, repeat):
                     pending.put_nowait(item)
                 except Full:
                     queue_waits += 1
+                    repeat.state.queue_waits = queue_waits
                     # Bound the backlog while retaining every report in order.
                     while not stop.is_set():
                         try:
@@ -368,7 +371,9 @@ def main():
     parser.add_argument("--trace-hidpp", action="store_true", help="Log vendor command and reply headers without payloads")
     parser.add_argument("--enable-mappings", action="store_true", help="Enable the FunctionFS native repeat settings page")
     parser.add_argument("--port", type=int, choices=range(1, 65536), metavar="PORT", default=8765,
-                        help="Loopback settings port for native repeat, accessed through SSH")
+                        help="Port for the native settings dashboard")
+    parser.add_argument("--listen", default="127.0.0.1",
+                        help="Web bind address. Use 0.0.0.0 for network access with a generated password")
     args = parser.parse_args()
     if args.enable_mappings and (not args.connect or args.backend != "functionfs"):
         parser.error("--enable-mappings requires --backend functionfs and --connect")
@@ -416,7 +421,8 @@ def main():
                     mouse = mouse_report(report_descriptor, packet_size)
                     print(f"Native mouse report {mouse.report_id}, {mouse.length} bytes, "
                           f"buttons {', '.join(mouse.buttons)}.", flush=True)
-                    mapping = repeat_settings(args.config.with_suffix(".native-repeat.json"), args.port, mouse)
+                    mapping = repeat_settings(args.config.with_suffix(".native-repeat.json"), args.port, mouse,
+                                              listen=args.listen)
                 with mapping as repeat:
                     seconds = None if args.forever else args.seconds
                     passthrough_functionfs(controllers[0].name, descriptors, layout, usb, seconds,

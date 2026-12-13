@@ -1,4 +1,5 @@
 import http.client
+from base64 import b64encode
 from dataclasses import replace
 from pathlib import Path
 import re
@@ -12,7 +13,7 @@ from urllib.parse import urlencode
 from .logitech_controls import HEADER
 from .native_mouse import mouse_report
 from .native_passthrough import forward_control, relay_mapped_mouse
-from .native_repeat import NativeRepeat, RepeatSettings, repeat_settings
+from .native_repeat import NativeRepeat, RepeatSettings, repeat_settings, update_repeat_settings
 from .service import State, serve
 
 # Numbered mouse input with 16 buttons, packed 12-bit X/Y, and two 8-bit
@@ -161,6 +162,94 @@ class NativeRepeatTests(unittest.TestCase):
         self.assertEqual(self.repeat.mouse_reports(None, 3), (None, b"\x02\x03" + STILL[2:]))
         self.rng.uniform.assert_not_called()
 
+    def test_button_and_wheel_remaps_preserve_unmapped_input(self):
+        self.state.settings = replace(self.state.settings, enabled=False, button_map={"Right": "Middle", "G7": "Side"},
+                                      wheel_map={"Up": "Right"})
+        self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 1),
+                         (bytes.fromhex("02 04 01 34 78 56 00 01"), None))
+        self.assertEqual(self.repeat.vendor_report(vendor_buttons(0x04)), vendor_buttons())
+        self.assertEqual(self.repeat.mouse_reports(None, 1.01), (None, b"\x02\x0c" + STILL[2:]))
+        self.repeat.vendor_report(vendor_buttons())
+        self.assertEqual(self.repeat.mouse_reports(None, 1.02), (None, b"\x02\x04" + STILL[2:]))
+
+    def test_remapped_click_releases_after_its_configured_hold(self):
+        self.state.settings = replace(self.state.settings, button_map={"G7": "Click Middle"})
+        self.repeat.mouse_reports(PHYSICAL, 1)
+        self.repeat.vendor_report(vendor_buttons(0x04))
+        self.assertEqual(self.repeat.mouse_reports(None, 2), (None, b"\x02\x06" + STILL[2:]))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.043), (None, STILL))
+        self.assertEqual(self.repeat.mouse_reports(None, 3), (None, None))
+
+    def test_tap_sequence_completes_after_release_and_restarts_from_first_step(self):
+        self.state.settings = replace(self.state.settings, mode="tap", sequence="Left 20 30\nMiddle 35 40")
+        self.repeat.mouse_reports(PHYSICAL, 1)
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        self.assertEqual(self.repeat.mouse_reports(None, 2), (None, b"\x02\x03" + STILL[2:]))
+        self.repeat.vendor_report(vendor_buttons())
+        self.assertEqual(self.repeat.mouse_reports(None, 2.021), (None, STILL))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.052), (None, b"\x02\x06" + STILL[2:]))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.088), (None, STILL))
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.09), (None, b"\x02\x03" + STILL[2:]))
+
+    def test_physical_trigger_stops_hold_immediately_on_release(self):
+        self.state.settings = replace(self.state.settings, trigger="Right", mode="hold")
+        self.repeat.mouse_reports(bytes.fromhex("02 00 01 00 00 00 00 00"), 1)
+        self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 2), (b"\x02\x01" + PHYSICAL[2:], None))
+        released = b"\x02\x00" + STILL[2:]
+        self.assertEqual(self.repeat.mouse_reports(released, 2.01), (released, None))
+
+    def test_pull_down_requires_both_physical_buttons_and_stops_on_release(self):
+        self.state.settings = replace(self.state.settings, pull_down=True, pull_speed=1000,
+                                      pull_variation=0, pull_angle=0)
+        idle = bytes(13)
+        pressed = b"\x03" + idle[1:]
+        repeat = NativeRepeat(mouse_report(C547_DESCRIPTOR, 16), self.state, self.rng)
+        repeat.mouse_reports(idle, 1)
+        repeat.mouse_reports(pressed, 2)
+        self.assertEqual(repeat.mouse_reports(None, 2.01),
+                         (None, bytes.fromhex("03 00 00 00 08 00 00 00 00 00 00 00 00")))
+        self.assertEqual(repeat.mouse_reports(idle, 2.02), (idle, None))
+        self.assertEqual(repeat.mouse_reports(None, 3), (None, None))
+
+    def test_wiggle_sends_opposite_cursor_deltas_before_click(self):
+        self.state.settings = replace(self.state.settings, wiggle=True)
+        still = bytes.fromhex("02 00 00 00 00 00 00 00")
+        self.repeat.mouse_reports(still, 1)
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        self.assertEqual(self.repeat.mouse_reports(None, 2), (None, bytes.fromhex("02 00 00 01 00 00 00 00")))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.005), (None, bytes.fromhex("02 00 00 ff 0f 00 00 00")))
+        self.assertEqual(self.repeat.mouse_reports(None, 2.01), (None, b"\x02\x01" + still[2:]))
+
+    def test_pause_releases_generated_button_and_rearming_needs_fresh_trigger(self):
+        self.repeat.mouse_reports(PHYSICAL, 1)
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        self.repeat.mouse_reports(None, 2)
+        self.state.settings = replace(self.state.settings, armed=False)
+        self.assertEqual(self.repeat.mouse_reports(None, 2.01), (None, STILL))
+        self.state.settings = replace(self.state.settings, armed=True)
+        self.assertEqual(self.repeat.mouse_reports(None, 3), (None, None))
+        self.repeat.vendor_report(vendor_buttons())
+        self.repeat.mouse_reports(None, 3.01)
+        self.repeat.vendor_report(vendor_buttons(0x02))
+        self.assertEqual(self.repeat.mouse_reports(None, 3.02), (None, b"\x02\x03" + STILL[2:]))
+
+    def test_existing_g8_profile_loads_and_motion_presets_save_independently(self):
+        with tempfile.TemporaryDirectory() as temp:
+            filename = Path(temp) / "settings.native-repeat.json"
+            filename.write_text('{"trigger":"G8","cps":12,"hold_min":32,"hold_max":46}')
+            state = State(filename, RepeatSettings)
+            self.assertEqual(state.settings.trigger, "G8")
+            self.assertEqual(state.settings.cps, 12)
+            form = {"operation": "save_motion", "motion_name": "Gentle", "pull_speed": "15",
+                    "pull_variation": "5", "pull_angle": "2"}
+            update_repeat_settings(state, form.get, self.repeat.layout)
+            restarted = State(filename, RepeatSettings)
+            self.assertEqual(restarted.settings.mode, "repeat")
+            self.assertEqual(restarted.settings.cps, 12)
+            self.assertEqual(restarted.settings.hold_min, 32)
+            self.assertEqual(restarted.settings.motion_presets["Gentle"]["pull_speed"], 15)
+
     def test_interrupt_loop_writes_transitions_when_receiver_is_idle(self):
         usb = Mock()
         stop = threading.Event()
@@ -247,7 +336,7 @@ class NativeRepeatTests(unittest.TestCase):
                     response = browser.getresponse()
                     self.assertEqual(response.status, 200)
                     csrf = re.search(r'name="csrf" value="([^"]+)"', response.read().decode())[1]
-                    settings = {"csrf": csrf, "enabled": "1", "trigger": "G7", "output": "Right",
+                    settings = {"csrf": csrf, "enabled": "1", "armed": "1", "trigger": "G7", "output": "Right",
                                 "cps": "20", "variation": "10", "hold_min": "30", "hold_max": "50"}
                     headers = {"Content-Type": "application/x-www-form-urlencoded"}
                     browser.request("POST", "/", urlencode(settings), headers)
@@ -267,6 +356,46 @@ class NativeRepeatTests(unittest.TestCase):
                     browser.close()
             restarted = State(config, RepeatSettings)
             self.assertEqual(restarted.settings, repeat.state.settings)
+
+    def test_network_dashboard_requires_credentials_and_same_origin(self):
+        def start_server(*args, **kwargs):
+            nonlocal port
+            server = serve(*args, **kwargs)
+            port = server.server_port
+            return server
+
+        port = None
+        with tempfile.TemporaryDirectory() as temp, patch("pi_bridge.native_repeat.serve", side_effect=start_server):
+            config = Path(temp) / "settings.native-repeat.json"
+            with repeat_settings(config, 0, self.repeat.layout, listen="0.0.0.0") as repeat:
+                browser = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+                self.addCleanup(browser.close)
+                browser.request("GET", "/api/settings")
+                response = browser.getresponse()
+                self.assertEqual(response.status, 401)
+                response.read()
+                password_file = config.with_name("web-password")
+                self.assertEqual(password_file.stat().st_mode & 0o777, 0o600)
+                password = password_file.read_text().strip()
+                auth = "Basic " + b64encode(f"hwac:{password}".encode()).decode()
+                host = f"mouse.local:{port}"
+                headers = {"Host": host, "Authorization": auth, "Content-Type": "application/x-www-form-urlencoded"}
+                browser.request("GET", "/", headers=headers)
+                response = browser.getresponse()
+                self.assertEqual(response.status, 200)
+                csrf = re.search(r'name="csrf" value="([^"]+)"', response.read().decode())[1]
+                form = urlencode({"csrf": csrf, "operation": "pause"})
+                browser.request("POST", "/", form, {**headers, "Origin": "http://other.test"})
+                response = browser.getresponse()
+                self.assertEqual(response.status, 403)
+                response.read()
+                self.assertTrue(repeat.state.settings.armed)
+                browser.request("POST", "/", form, {**headers, "Origin": f"http://{host}"})
+                response = browser.getresponse()
+                self.assertEqual(response.status, 303)
+                response.read()
+                self.assertFalse(repeat.state.settings.armed)
+                browser.close()
 
 
 if __name__ == "__main__":

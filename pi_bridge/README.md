@@ -189,13 +189,21 @@ Move the mouse once, then hold G8. By default the Pi sends left-button presses a
 
 Use the same SSH tunnel as for the regular bridge to open the native settings at `http://127.0.0.1:8765/`. Select G6, G7, G8, or G9 as the trigger and choose any button listed for the receiver's mouse report. The settings page also shows the last detected G6–G9 transition after refresh. Repeat settings apply during the test and are saved in `settings.native-repeat.json` beside the default `settings.json`. Use `--port` if the tunnel uses a different Pi port.
 
-Use **Optional mouse sequence** to loop several mouse-button clicks while holding the trigger. For example, enter `Left 35 40` on one line and `Right 45 70` on the next to alternate buttons with separate hold times and release gaps. The times are in milliseconds. Releasing the trigger cancels the sequence, and movement still passes through while it runs.
+Use **Mouse sequence** to run several mouse-button clicks. For example, enter `Left 35 40` on one line and `Right 45 70` on the next to alternate buttons with separate hold times and release gaps. The times are in milliseconds. In repeat mode, releasing the trigger cancels the sequence. Physical movement passes through while it runs.
 
 The **Hide the trigger** option clears the chosen bit in the captured Logitech button notification. The receiver's HID++ commands and replies continue through the relay for G HUB. The mouse may still perform DPI changes or other actions configured on board. The native mapping currently uses the captured G502 X notification layout. Run the same FunctionFS command without `--enable-mappings` for plain forwarding.
 
 If movement stutters in native mapping mode, move the mouse continuously for a few seconds and stop the relay with Ctrl+C. The terminal prints recent receiver intervals, time spent before submitting to Windows, and desktop write durations as median, 95th percentile, and maximum. The mouse report queue wait count shows how often Windows forwarding fell behind the receiver during the run.
 
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
+
+#### Use the native dashboard
+
+- **Bindings** offers repeat, once-per-press click or sequence, and hold until release. Choose any detected physical mouse button or a captured G6–G9 control. **Use last press** selects the last button the Pi received. Timed clicks can use different hold and rate ranges, with optional cursor wiggle. **Pause automation** releases generated button holds and restores ordinary passthrough.
+- **Remapping** offers passthrough, hold, click, or ignore for individual physical and Logitech buttons, plus wheel direction mappings. Logitech DPI or profile actions stored in the mouse can still run onboard.
+- **Movement** configures pull-down while physical left and right are held. Set speed, speed variation, and angle variation, or store and load named presets.
+- **Profiles** stores complete mouse settings by name. Load a profile, then enable automation and apply it when ready. Export or import JSON to move settings and presets between installs. Import pauses automation so you can review the settings.
+- **Diagnostics** displays recent input, live USB report counts and timings, and a browser CPS test. Select the button and duration, start the test, then click in the test area. The results measure clicks that reached the browser. Download diagnostics for a snapshot of the bridge and recent input.
 
 #### Start the native relay at boot
 
@@ -206,10 +214,13 @@ cd /root/PiUsbDebug
 git pull --ff-only origin main
 install -m 0644 pi_bridge/hwac-native.service /etc/systemd/system/hwac-native.service
 systemctl daemon-reload
-systemctl enable --now hwac-native.service
+systemctl enable hwac-native.service
+systemctl restart hwac-native.service
 ```
 
-The unit uses `/root/PiUsbDebug` and `/root/.config/hwac-pi/settings.json`. If you ran the working test from a different checkout or used `--config`, set `WorkingDirectory` and the `--config` path in the installed unit to match. The relay loads `settings.native-repeat.json` next to the selected settings file, so the G8 controls saved through the web page apply at boot. The SSH settings tunnel still uses port 8765.
+The unit uses `/root/PiUsbDebug` and `/root/.config/hwac-pi/settings.json`. If you ran the working test from a different checkout or used `--config`, set `WorkingDirectory` and the `--config` path in the installed unit to match. The relay loads `settings.native-repeat.json` next to the selected settings file, so the G8 controls saved through the web page apply at boot.
+
+Open `http://<pi-ip>:8765` from any machine that can reach the Pi. Sign in as **hwac** with the password generated on the Pi. From the root shell, run `cat /root/.config/hwac-pi/web-password` to read it. The unit listens on every IPv4 interface. The dashboard uses HTTP, so use direct access on a trusted network. For loopback-only access through SSH, set `--listen 127.0.0.1` in the installed unit, reload systemd, and restart the service.
 
 The service runs without a timer. It waits for Windows to connect, and systemd restarts it after five seconds when the relay exits after a USB disconnect or a receiver error. Use `systemctl status hwac-native.service` to check it and `journalctl -u hwac-native.service -f` for live logs. After pulling a code update, apply it with `systemctl restart hwac-native.service`. Use `systemctl disable --now hwac-native.service` to stop it and remove automatic startup.
 

@@ -1,17 +1,25 @@
 """Hold-to-repeat mappings for the native G502 X receiver relay."""
 
+from collections import deque
 from contextlib import contextmanager
-from dataclasses import dataclass
-from html import escape
+from dataclasses import asdict, dataclass, field, replace
+import json
+from math import cos, radians, sin
+import os
+from pathlib import Path
 from random import Random
+import secrets
 import threading
 
-from .bridge import BUTTONS, LOGITECH_BUTTONS
+from .bridge import BUTTONS, LOGITECH_BUTTONS, WHEEL_DIRECTIONS
 from .logitech_controls import BUTTON_BITS, BUTTON_LOCATIONS, decode_buttons
 from .service import State, serve
 
 TRIGGERS = {name.removeprefix("LOGITECH_"): (bit, position, mask)
             for name, bit, (position, mask) in zip(LOGITECH_BUTTONS, BUTTON_BITS, BUTTON_LOCATIONS)}
+CLICK_MODES = {"repeat": "Repeat while held", "tap": "Once per press", "hold": "Hold until release"}
+TAP_ACTIONS = {f"Click {button}": button for button in BUTTONS}
+WIGGLE_STEP = 0.004
 
 
 @dataclass(frozen=True)
@@ -25,6 +33,23 @@ class RepeatSettings:
     hold_max: int = 50
     suppress: bool = True
     sequence: str = ""
+    armed: bool = True
+    mode: str = "repeat"
+    button_map: dict[str, str] = field(default_factory=dict)
+    wheel_map: dict[str, str] = field(default_factory=dict)
+    pull_down: bool = False
+    pull_speed: int = 30
+    pull_variation: float = 15.0
+    pull_angle: float = 3.0
+    wiggle: bool = False
+    profile: str = "Default"
+    profiles: dict[str, dict] = field(default_factory=dict)
+    motion_presets: dict[str, dict] = field(default_factory=dict)
+
+    def snapshot(self):
+        values = asdict(self)
+        del values["profile"], values["profiles"], values["motion_presets"]
+        return values
 
     def steps(self):
         lines = self.sequence.strip().splitlines()
@@ -42,15 +67,88 @@ class RepeatSettings:
         return steps
 
     def validate(self):
-        if self.trigger not in TRIGGERS or self.output not in BUTTONS:
+        if self.trigger not in (*TRIGGERS, *BUTTONS) or self.output not in BUTTONS or self.mode not in CLICK_MODES:
             raise ValueError("Select a supported trigger and mouse button.")
         if not 1 <= self.cps <= 50 or not 0 <= self.variation <= 50:
             raise ValueError("Use 1–50 clicks per second and 0–50% variation.")
         if not 1 <= self.hold_min <= self.hold_max <= 1000:
             raise ValueError("Enter an ordered hold range from 1 to 1,000 ms.")
-        if not self.steps() and self.hold_max + 4 > 1000 / (self.cps * (1 + self.variation / 100)):
-            raise ValueError("Lower the rate or hold time to leave at least 4 ms between clicks.")
+        steps = self.steps()
+        if steps and self.mode == "hold":
+            raise ValueError("A mouse sequence needs repeat or once-per-press mode.")
+        gap = 12 if self.wiggle else 4
+        if not steps and self.mode == "repeat" and self.hold_max + gap > 1000 / (self.cps * (1 + self.variation / 100)):
+            raise ValueError(f"Lower the rate or hold time to leave at least {gap} ms between clicks.")
+        if not isinstance(self.button_map, dict) or any(
+            key not in (*BUTTONS, *TRIGGERS) or action not in (*BUTTONS, *TAP_ACTIONS, "Ignore")
+            for key, action in self.button_map.items()
+        ):
+            raise ValueError("Select valid button mappings.")
+        if not isinstance(self.wheel_map, dict) or any(
+            direction not in WHEEL_DIRECTIONS or action not in (*WHEEL_DIRECTIONS, "Ignore")
+            for direction, action in self.wheel_map.items()
+        ):
+            raise ValueError("Select valid wheel mappings.")
+        if not 1 <= self.pull_speed <= 1000 or not 0 <= self.pull_variation <= 50 or not 0 <= self.pull_angle <= 15:
+            raise ValueError("Pull-down needs 1–1,000 counts/s, 0–50% speed variation, and 0–15° angle variation.")
+        if (not valid_profile_name(self.profile) or not isinstance(self.profiles, dict)
+                or len({self.profile, *self.profiles}) > 12):
+            raise ValueError("Use up to 12 profiles with names of 1–40 printable characters.")
+        for name, settings in self.profiles.items():
+            if (not valid_profile_name(name) or not isinstance(settings, dict)
+                    or {"profile", "profiles", "motion_presets"} & settings.keys()):
+                raise ValueError("Invalid saved profile.")
+            RepeatSettings(**settings).validate()
+        if not isinstance(self.motion_presets, dict) or len(self.motion_presets) > 12:
+            raise ValueError("Use up to 12 pull-down presets.")
+        for name, settings in self.motion_presets.items():
+            if (not valid_profile_name(name) or not isinstance(settings, dict)
+                    or settings.keys() != {"pull_speed", "pull_variation", "pull_angle"}):
+                raise ValueError("Invalid pull-down preset.")
+            RepeatSettings(**settings).validate()
         return self
+
+
+def valid_profile_name(name):
+    return isinstance(name, str) and name == name.strip() and 1 <= len(name) <= 40 and name.isprintable()
+
+
+class PullDown:
+    def __init__(self, rng):
+        self.rng = rng
+        self.last = None
+        self.x = self.y = 0.0
+        self.speed = self.angle = 0.0
+        self.target_speed = self.target_angle = self.target_at = 0.0
+        self.wait_for_release = False
+
+    def sample(self, now, settings, chord):
+        if not chord:
+            self.wait_for_release = False
+        if not chord or not settings.armed or not settings.pull_down or self.wait_for_release:
+            self.last = None
+            self.x = self.y = 0.0
+            return {}
+        if self.last is None:
+            self.last = now
+            self.speed, self.angle, self.target_at = settings.pull_speed, 0.0, now
+            return {}
+        elapsed = min(now - self.last, 0.008)
+        self.last = now
+        if now >= self.target_at:
+            spread = settings.pull_variation / 100
+            self.target_speed = settings.pull_speed * self.rng.uniform(1 - spread, 1 + spread)
+            self.target_angle = radians(self.rng.uniform(-settings.pull_angle, settings.pull_angle))
+            self.target_at = now + 0.12
+        portion = elapsed / 0.12
+        self.speed += (self.target_speed - self.speed) * portion
+        self.angle += (self.target_angle - self.angle) * portion
+        self.x += self.speed * sin(self.angle) * elapsed
+        self.y += self.speed * cos(self.angle) * elapsed
+        x, y = int(self.x), int(self.y)
+        self.x -= x
+        self.y -= y
+        return {"x": x, "y": y} if x or y else {}
 
 
 class NativeRepeat:
@@ -61,6 +159,8 @@ class NativeRepeat:
         self.vendor_buttons = 0
         self.report_protocol = True
         self.physical = None
+        self.raw_buttons = 0
+        self.output_buttons = 0
         self.synthetic = 0
         self.next_press = 0
         self.release_at = 0
@@ -69,6 +169,24 @@ class NativeRepeat:
         self.steps = self.settings.steps()
         self.step_index = 0
         self.wait_for_release = False
+        self.trigger_held = self.running = False
+        self.pull = PullDown(rng)
+        self.pull.wait_for_release = True
+        self.remap_sources = 0
+        self.remap_taps = {}
+        self.wiggle_phase = 0
+        self.wiggle_delta = 0
+
+    def trigger_bit(self, trigger):
+        return TRIGGERS[trigger][0] if trigger in TRIGGERS else self.layout.buttons[trigger]
+
+    def record_control(self, description, pressed=""):
+        self.state.last_control = description
+        if pressed:
+            self.state.last_pressed = pressed
+        history = getattr(self.state, "input_history", None)
+        if history is not None:
+            history.append(description)
 
     def vendor_report(self, report):
         buttons = decode_buttons(report)
@@ -76,38 +194,73 @@ class NativeRepeat:
             return report
         changes = self.vendor_buttons ^ buttons
         if changes:
-            self.state.last_control = ", ".join(
+            description = ", ".join(
                 f"{name} {'down' if buttons & bit else 'up'}"
                 for name, (bit, _, _) in TRIGGERS.items() if changes & bit
             )
+            self.record_control(description, next((name for name, (bit, _, _) in TRIGGERS.items()
+                                                   if changes & buttons & bit), ""))
         self.vendor_buttons = buttons
         settings = self.state.settings
-        bit, position, mask = TRIGGERS[settings.trigger]
-        if self.report_protocol and settings.enabled and settings.suppress and buttons & bit:
-            return report[:position] + bytes([report[position] & ~mask]) + report[position + 1:]
+        if self.report_protocol and settings.armed and buttons:
+            for name, (bit, position, mask) in TRIGGERS.items():
+                suppress = settings.enabled and settings.suppress and settings.trigger == name
+                if buttons & bit and (suppress or name in settings.button_map):
+                    report = report[:position] + bytes([report[position] & ~mask]) + report[position + 1:]
         return report
 
     def advance(self, now):
         settings = self.state.settings
-        bit, _, _ = TRIGGERS[settings.trigger]
-        held = bool(self.vendor_buttons & bit)
-        if settings is not self.settings and settings != self.settings:
-            self.settings = settings
+        source = self.vendor_buttons if settings.trigger in TRIGGERS else self.raw_buttons
+        held = bool(source & self.trigger_bit(settings.trigger))
+        pressed, self.trigger_held = held and not self.trigger_held, held
+        self.wiggle_delta = 0
+        previous = self.settings
+        self.settings = settings
+        if settings is not previous and settings != previous:
             self.steps = settings.steps()
             self.wait_for_release = held
+            self.pull.wait_for_release = True
+            self.running = False
+            self.remap_sources = self.raw_buttons | self.vendor_buttons
+            self.remap_taps.clear()
+            self.wiggle_phase = 0
         if not held:
             self.wait_for_release = False
-        if not settings.enabled or not held or self.wait_for_release:
+        if pressed and not self.running:
+            self.running = True
+            self.step_index = 0
+            self.next_press = 0
+        if (not settings.armed or not settings.enabled or self.wait_for_release or not self.running
+                or (not held and settings.mode != "tap")):
             self.synthetic = 0
             self.next_press = 0
             self.step_index = 0
+            self.running = False
+            if self.wiggle_phase == 1:
+                self.wiggle_delta = -1
+            self.wiggle_phase = 0
+        elif settings.mode == "hold":
+            self.synthetic = self.layout.buttons[settings.output]
         elif self.synthetic and now >= self.release_at:
             self.synthetic = 0
             self.next_press = max(self.next_press, now + self.release_gap)
+            if settings.mode == "tap" and (not self.steps or self.step_index == len(self.steps)):
+                self.running = False
         elif not self.synthetic and now >= self.next_press:
+            if settings.wiggle and not self.output_buttons and self.wiggle_phase < 2:
+                self.wiggle_delta = 1 if self.wiggle_phase == 0 else -1
+                self.wiggle_phase += 1
+                self.next_press = now + WIGGLE_STEP
+                return
+            if self.wiggle_phase == 1:
+                self.wiggle_delta = -1
+            self.wiggle_phase = 0
             if self.steps:
                 button, hold, gap = self.steps[self.step_index]
-                self.step_index = (self.step_index + 1) % len(self.steps)
+                self.step_index += 1
+                if settings.mode == "repeat":
+                    self.step_index %= len(self.steps)
                 self.release_gap = gap / 1000
                 self.next_press = now
             else:
@@ -116,116 +269,250 @@ class NativeRepeat:
                 variation = settings.variation / 100
                 rate = self.rng.uniform(settings.cps * (1 - variation), settings.cps * (1 + variation))
                 self.release_gap = 0.004
-                self.next_press = now + 1 / rate
+                self.next_press = now + 1 / rate - (2 * WIGGLE_STEP if settings.wiggle else 0)
             self.synthetic = self.layout.buttons[button]
             self.release_at = now + hold / 1000
+
+    def mapped_buttons(self, settings, now):
+        current = self.raw_buttons
+        sources = current | self.vendor_buttons
+        newly_pressed = sources & ~self.remap_sources
+        self.remap_sources = sources
+        if not settings.armed:
+            return current
+        suppress = settings.trigger if settings.enabled and settings.suppress else None
+        if suppress in self.layout.buttons:
+            current &= ~self.layout.buttons[suppress]
+        changes = extra = 0
+        if settings.button_map:
+            for name, action in settings.button_map.items():
+                if name == suppress:
+                    continue
+                if name in self.layout.buttons:
+                    bit = self.layout.buttons[name]
+                    held = current & bit
+                    changes |= bit
+                else:
+                    bit = TRIGGERS[name][0]
+                    held = self.vendor_buttons & bit
+                if action in TAP_ACTIONS:
+                    until = self.remap_taps.get(name, 0.0)
+                    if now >= until and newly_pressed & bit:
+                        until = now + self.rng.uniform(settings.hold_min, settings.hold_max) / 1000
+                        self.remap_taps[name] = until
+                    if now < until:
+                        extra |= self.layout.buttons[TAP_ACTIONS[action]]
+                elif held and action != "Ignore":
+                    extra |= self.layout.buttons[action]
+        return current & ~changes | extra | self.synthetic
+
+    def mapped_axes(self, settings, bits, live, now):
+        chord = self.layout.buttons.get("Left", 0) | self.layout.buttons.get("Right", 0)
+        motion = self.pull.sample(now, settings, self.raw_buttons & chord == chord)
+        if self.wiggle_delta:
+            motion["x"] = motion.get("x", 0) + self.wiggle_delta
+        if not live:
+            return motion
+        for name in motion:
+            motion[name] += self.layout.axes[name].read(bits)
+        if settings.armed and settings.wheel_map:
+            for name, positive, negative in (("wheel", "Up", "Down"), ("pan", "Right", "Left")):
+                if name not in self.layout.axes:
+                    continue
+                value = self.layout.axes[name].read(bits)
+                motion.setdefault(name, 0)
+                if value:
+                    direction = positive if value > 0 else negative
+                    target = settings.wheel_map.get(direction, direction)
+                    if target != "Ignore":
+                        axis = "wheel" if target in ("Up", "Down") else "pan"
+                        amount = abs(value) if target in ("Up", "Right") else -abs(value)
+                        motion[axis] = motion.get(axis, 0) + amount
+        return motion
 
     def mouse_reports(self, packet, now):
         """Return the physical packet and an optional generated stationary packet."""
         if not self.report_protocol:
             self.physical = None
+            self.raw_buttons = self.output_buttons = 0
             self.synthetic = self.next_press = 0
             self.step_index = 0
             self.wait_for_release = True
+            self.trigger_held = self.running = False
+            self.pull.last = None
+            self.pull.wait_for_release = True
+            self.remap_taps.clear()
+            self.remap_sources = self.vendor_buttons
+            self.wiggle_phase = 0
             return packet, None
 
-        if packet is not None and self.layout.matches(packet):
+        live = packet is not None and self.layout.matches(packet)
+        bits = 0
+        if live:
             if self.physical is None:
-                self.state.status = "Native mouse report received. Repeat follows your saved settings."
+                self.state.status = "Receiver and desktop connected."
             self.physical = packet
-            self.advance(now)
-            return self.layout.overlay(packet, self.synthetic) if self.synthetic else packet, None
-
+            bits = int.from_bytes(packet, "little")
+            current = bits & self.layout.button_mask
+            changes = self.raw_buttons ^ current
+            if changes:
+                description = ", ".join(
+                    f"{name} {'down' if current & bit else 'up'}"
+                    for name, bit in self.layout.buttons.items() if changes & bit
+                )
+                self.record_control(description, next((name for name, bit in self.layout.buttons.items()
+                                                       if changes & current & bit), ""))
+            for axis, positive, negative in (("wheel", "Up", "Down"), ("pan", "Right", "Left")):
+                field = self.layout.axes.get(axis)
+                if field and (field.mask << field.position) & bits:
+                    scroll = field.read(bits)
+                    self.record_control(f"Scroll {positive if scroll > 0 else negative} · {abs(scroll)}")
+            self.raw_buttons = current
         if self.physical is None:
             return packet, None
-        previous = self.synthetic
+
         self.advance(now)
-        if self.synthetic != previous:
-            old = self.layout.overlay(self.physical, previous, stationary=True)
-            new = self.layout.overlay(self.physical, self.synthetic, stationary=True)
-            if old != new:
-                return packet, new
+        buttons = self.mapped_buttons(self.settings, now)
+        axes = self.mapped_axes(self.settings, bits, live, now)
+        previous, self.output_buttons = self.output_buttons, buttons
+        if live:
+            if buttons != self.raw_buttons or axes:
+                packet = self.layout.overlay(packet, buttons, clear=self.layout.button_mask, axes=axes)
+            return packet, None
+        if axes or buttons != previous:
+            return packet, self.layout.overlay(self.physical, buttons, stationary=True,
+                                               clear=self.layout.button_mask, axes=axes)
         return packet, None
 
 
-def render_page(state, outputs, csrf, notice):
-    settings = state.settings
+def wheel_choices(layout):
+    return tuple(direction for axis, directions in (("wheel", ("Up", "Down")), ("pan", ("Right", "Left")))
+                 if axis in layout.axes for direction in directions)
 
-    def choice(field, label, values):
-        options = "".join(f'<option{" selected" if value == getattr(settings, field) else ""}>{value}</option>'
-                          for value in values)
-        return f'<label>{label}<select name="{field}">{options}</select></label>'
 
-    def checkbox(field, label):
-        checked = " checked" if getattr(settings, field) else ""
-        return f'<label><input type="checkbox" name="{field}" value="1"{checked}> {label}</label>'
+def validate_layout(settings, layout):
+    settings.validate()
+    outputs = layout.buttons
+    if settings.trigger not in TRIGGERS and settings.trigger not in outputs:
+        raise ValueError("The receiver does not expose that trigger button.")
+    targets = [settings.output, *(button for button, _, _ in settings.steps()),
+               *(TAP_ACTIONS.get(action, action) for action in settings.button_map.values())]
+    if any(button != "Ignore" and button not in outputs for button in targets):
+        raise ValueError("The receiver does not expose one of the selected output buttons.")
+    if any(name not in outputs and name not in TRIGGERS for name in settings.button_map):
+        raise ValueError("The receiver does not expose one of the remapped buttons.")
+    directions = wheel_choices(layout)
+    if any(source not in directions or target not in (*directions, "Ignore")
+           for source, target in settings.wheel_map.items()):
+        raise ValueError("The receiver does not expose one of the selected scroll directions.")
+    if settings.pull_down and "Right" not in outputs:
+        raise ValueError("Pull-down requires physical left and right buttons.")
+    return settings
 
-    def number(field, label, minimum, maximum, step="1"):
-        return (f'<label>{label}<input type="number" name="{field}" value="{getattr(settings, field)}" '
-                f'min="{minimum}" max="{maximum}" step="{step}" required></label>')
 
-    return f"""<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>HWAC Native Mouse Bridge</title>
-<style>
-:root {{ color-scheme: light dark; font: 16px system-ui, sans-serif }}
-body {{ max-width: 36rem; margin: 2rem auto; padding: 0 1rem }}
-label {{ display: block; margin: .7rem 0 }}
-input[type=number], select, textarea {{ display: block; margin-top: .2rem; max-width: 100%; font: inherit }}
-button {{ font: inherit; padding: .6rem 1rem }}
-</style>
-<h1>HWAC Native Mouse Bridge</h1>
-<p>{escape(state.status)}</p>
-<p>Last Logitech control · {escape(state.last_control or "Waiting for a G6–G9 press. Refresh after pressing a button.")}</p>
-{f'<p role="status">{escape(notice)}</p>' if notice else ''}
-<form method="post" action="/">
-<input type="hidden" name="csrf" value="{csrf}">
-<fieldset><legend>Repeat click</legend>
-{checkbox("enabled", "Repeat while holding the trigger")}
-{choice("trigger", "Trigger button", TRIGGERS)}
-{choice("output", "Button to click", outputs)}
-{number("cps", "Clicks per second", 1, 50, "any")}
-{number("variation", "Variation above and below the rate (%)", 0, 50, "any")}
-{number("hold_min", "Minimum button hold (ms)", 1, 1000)}
-{number("hold_max", "Maximum button hold (ms)", 1, 1000)}
-{checkbox("suppress", "Hide the trigger in forwarded Logitech button notifications")}
-<label>Optional mouse sequence<textarea name="sequence" rows="4" cols="25" maxlength="2048"
-       aria-describedby="sequence-help">{escape(settings.sequence)}</textarea></label>
-<p id="sequence-help">Enter one button, hold time in ms, and gap in ms per line, such as <code>Left 35 40</code>.
-The sequence loops while the trigger is held. Leave it empty to use the click rate above.</p>
-<p>Onboard actions such as DPI changes can still occur.</p>
-<button>Apply settings</button>
-</fieldset>
-</form>
-</html>"""
+def form_settings(value, layout):
+    return RepeatSettings(
+        enabled=value("enabled") == "1", trigger=value("trigger"), output=value("output"),
+        cps=float(value("cps")), variation=float(value("variation")), hold_min=int(value("hold_min")),
+        hold_max=int(value("hold_max")), suppress=value("suppress") == "1", sequence=value("sequence"),
+        armed=value("armed") == "1", mode=value("mode", "repeat"),
+        button_map={name: action for name in (*layout.buttons, *TRIGGERS) if (action := value("button_" + name))},
+        wheel_map={name: action for name in wheel_choices(layout) if (action := value("wheel_" + name))},
+        pull_down=value("pull_down") == "1", pull_speed=int(value("pull_speed", "30")),
+        pull_variation=float(value("pull_variation", "15")), pull_angle=float(value("pull_angle", "3")),
+        wiggle=value("wiggle") == "1",
+    )
+
+
+def update_repeat_settings(state, value, layout):
+    with state.lock:
+        current = state.settings
+        operation = value("operation", "apply")
+        profiles = {**current.profiles, current.profile: current.snapshot()}
+        selected = value("selected_profile")
+        if operation == "pause":
+            settings = replace(current, armed=False)
+        elif operation == "load":
+            if selected not in profiles:
+                raise ValueError("Choose a saved profile.")
+            settings = replace(RepeatSettings(**profiles[selected]), profile=selected, profiles=profiles,
+                               motion_presets=current.motion_presets, armed=False)
+        elif operation == "delete":
+            if selected not in profiles or selected == current.profile:
+                raise ValueError("Choose an inactive profile to delete.")
+            del profiles[selected]
+            settings = replace(current, profiles=profiles)
+        elif operation == "import":
+            try:
+                settings = replace(RepeatSettings(**json.loads(value("backup"))), armed=False)
+                validate_layout(settings, layout)
+            except (TypeError, ValueError) as error:
+                raise ValueError("This file is not a valid HWAC mouse settings backup for this receiver.") from error
+        elif operation == "save_motion":
+            preset = {key: field_type(value(key)) for key, field_type in (
+                ("pull_speed", int), ("pull_variation", float), ("pull_angle", float),
+            )}
+            name = value("motion_name").strip()
+            settings = replace(current, **preset, motion_presets={**current.motion_presets, name: preset})
+        elif operation in ("load_motion", "delete_motion"):
+            name = value("motion_selected")
+            if name not in current.motion_presets:
+                raise ValueError("Choose a saved pull-down preset.")
+            if operation == "load_motion":
+                settings = replace(current, **current.motion_presets[name])
+            else:
+                settings = replace(current, motion_presets={key: preset for key, preset in current.motion_presets.items()
+                                                            if key != name})
+        elif operation in ("apply", "save"):
+            settings = form_settings(value, layout)
+            name = value("profile_name").strip() if operation == "save" else current.profile
+            profiles[name] = settings.snapshot()
+            settings = replace(settings, profile=name, profiles=profiles, motion_presets=current.motion_presets)
+        else:
+            raise ValueError("Unknown settings operation.")
+        state.save(validate_layout(settings, layout))
+
+
+def lan_password(filename):
+    try:
+        fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        password = filename.read_text().strip()
+    else:
+        password = secrets.token_urlsafe(18)
+        with os.fdopen(fd, "w") as handle:
+            handle.write(password + "\n")
+    if not password:
+        raise ValueError(f"The web password file is empty: {filename}")
+    return password
 
 
 @contextmanager
-def repeat_settings(filename, port, layout):
+def repeat_settings(filename, port, layout, *, listen="127.0.0.1"):
+    from .native_web import render_page, status_payload
+
     state = State(filename, RepeatSettings)
-    state.status = "Move the mouse once to initialize repeat."
-    outputs = tuple(layout.buttons)
-
-    def validate_output(settings):
-        if settings.output not in outputs or any(button not in outputs for button, _, _ in settings.steps()):
-            raise ValueError("The receiver's mouse report does not expose the selected output button.")
-        return settings
-
-    def update(state, value):
-        settings = RepeatSettings(
-            enabled=value("enabled") == "1", trigger=value("trigger"), output=value("output"),
-            cps=float(value("cps")), variation=float(value("variation")),
-            hold_min=int(value("hold_min")), hold_max=int(value("hold_max")), suppress=value("suppress") == "1",
-            sequence=value("sequence"),
-        )
-        state.save(validate_output(settings))
-
-    validate_output(state.settings)
-    with serve(state, port, render=lambda state, csrf, notice: render_page(state, outputs, csrf, notice),
-               update=update) as server:
+    state.status = "Waiting for the first mouse report from the receiver."
+    state.last_pressed = ""
+    state.queue_waits = 0
+    state.input_history = deque(maxlen=24)
+    assets_dir = Path(__file__).with_name("web")
+    assets = {f"/assets/{name}": (kind, (assets_dir / name).read_bytes()) for name, kind in (
+        ("native.css", "text/css; charset=utf-8"), ("native.js", "text/javascript; charset=utf-8"),
+    )}
+    password_file = filename.with_name("web-password")
+    password = lan_password(password_file) if listen != "127.0.0.1" else None
+    validate_layout(state.settings, layout)
+    with serve(state, port, listen=listen, password=password, assets=assets, max_form_bytes=196608,
+               render=lambda state, csrf, notice: render_page(state, layout, csrf, notice),
+               update=lambda state, value: update_repeat_settings(state, value, layout),
+               json_routes={"/api/status": lambda: status_payload(state), "/api/settings": lambda: asdict(state.settings)}) as server:
         web = threading.Thread(target=server.serve_forever, daemon=True)
         web.start()
-        print(f"Native repeat settings via SSH forwarding to 127.0.0.1:{server.server_port}.", flush=True)
+        if password is None:
+            print(f"Native settings via SSH forwarding to 127.0.0.1:{server.server_port}.", flush=True)
+        else:
+            print(f"Native settings on port {server.server_port}. User hwac. Password file {password_file}.", flush=True)
         try:
             yield NativeRepeat(layout, state, Random())
         finally:
