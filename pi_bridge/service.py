@@ -1,0 +1,363 @@
+"""Raspberry Pi mouse bridge. Run with python3 -m pi_bridge.service."""
+
+import argparse
+from dataclasses import asdict, fields
+import errno
+import html
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+from random import Random
+import secrets
+import select
+import signal
+import tempfile
+import threading
+import time
+from urllib.parse import parse_qs
+
+from .bridge import BUTTONS, MouseBridge, REPORT_SIZE, Settings
+
+
+def receivers():
+    # Stable aliases survive a receiver unplug and a change of eventN number.
+    aliases = sorted(Path("/dev/input/by-id").glob("*-event-mouse"))
+    by_path = sorted(Path("/dev/input/by-path").glob("*-event-mouse"))
+    unique = {}
+    for alias in aliases + by_path:
+        if alias.exists():
+            unique.setdefault(alias.resolve(), str(alias))
+    return list(unique.values())
+
+
+class State:
+    def __init__(self, filename):
+        self.filename = filename
+        self.settings = Settings(**json.loads(filename.read_text())).validate() if filename.exists() else Settings()
+        self.status = "Starting bridge"
+        self.lock = threading.Lock()
+
+    def save(self, settings):
+        settings.validate()
+        with self.lock:
+            self.filename.parent.mkdir(parents=True, exist_ok=True)
+            tmp = tempfile.NamedTemporaryFile(mode="w", dir=self.filename.parent, delete=False)
+            pending = Path(tmp.name)
+            try:
+                with tmp:
+                    json.dump(asdict(settings), tmp, indent=2)
+                    tmp.write("\n")
+                pending.replace(self.filename)
+            finally:
+                pending.unlink(missing_ok=True)
+            self.settings = settings
+
+
+class Receiver:
+    def __init__(self, path, evdev):
+        self.evdev = evdev
+        codes = evdev.ecodes
+        self.keys = tuple(codes.ecodes["BTN_" + name.upper()] for name in BUTTONS)
+        self.axis_codes = (codes.REL_X, codes.REL_Y, codes.REL_WHEEL, codes.REL_HWHEEL)
+        self.device = evdev.InputDevice(path)
+        try:
+            relative = self.device.capabilities().get(codes.EV_REL, ())
+            if not all(code in relative for code in self.axis_codes[:2]):
+                raise ValueError("The selected receiver interface does not report relative X/Y.")
+            self.buttons = self.active_mask()
+        except BaseException:
+            self.device.close()
+            raise
+        self.axes = [0] * 4
+        self.desynced = False
+
+    def active_mask(self):
+        held = set(self.device.active_keys())
+        return sum(1 << index for index, code in enumerate(self.keys) if code in held)
+
+    def read(self, bridge, online):
+        codes = self.evdev.ecodes
+        try:
+            for event in self.device.read():
+                if event.type == codes.EV_SYN:
+                    if event.code == codes.SYN_DROPPED:
+                        self.desynced = True
+                        bridge.resync(0)
+                    elif event.code == codes.SYN_REPORT:
+                        if self.desynced:
+                            self.buttons = self.active_mask()
+                            if self.buttons:
+                                bridge.resync(self.buttons)
+                            self.desynced = False
+                        else:
+                            bridge.frame(self.buttons, self.axes, time.monotonic(), online)
+                        self.axes = [0] * 4
+                elif not self.desynced and event.type == codes.EV_KEY and event.code in self.keys:
+                    mask = 1 << self.keys.index(event.code)
+                    if event.value == 1:
+                        self.buttons |= mask
+                    elif event.value == 0:
+                        self.buttons &= ~mask
+                elif not self.desynced and event.type == codes.EV_REL and event.code in self.axis_codes:
+                    self.axes[self.axis_codes.index(event.code)] += event.value
+        except BlockingIOError:
+            pass
+
+
+def run_bridge(state, hid_path, udc_state, stop, evdev):
+    bridge = MouseBridge(state.settings, Random())
+    gadget = None
+    reader = None
+    receiver_status = "Select a receiver in network settings."
+    gadget_status = "Waiting for desktop USB."
+    check_usb_at = retry_receiver = 0.0
+    desktop_ready = False
+    try:
+        while not stop.is_set():
+            now = time.monotonic()
+            settings = state.settings
+            if settings is not bridge.settings:
+                if settings.receiver != bridge.settings.receiver:
+                    if reader:
+                        reader.device.close()
+                        reader = None
+                    bridge.resync(0)
+                    retry_receiver = 0.0
+                    receiver_status = "Select a receiver in network settings."
+                bridge.configure(settings)
+            if reader is None and settings.receiver and now >= retry_receiver:
+                retry_receiver = now + 0.5
+                try:
+                    reader = Receiver(settings.receiver, evdev)
+                    bridge.resync(reader.buttons)
+                    receiver_status = f"Receiver ready: {reader.device.name}"
+                except (OSError, ValueError) as error:
+                    receiver_status = f"Receiver unavailable: {error}"
+            if now >= check_usb_at:
+                check_usb_at = now + 0.05
+                try:
+                    configured = udc_state.read_text().strip() == "configured"
+                    if configured and gadget is None:
+                        gadget = os.open(hid_path, os.O_WRONLY | os.O_NONBLOCK)
+                        bridge.connect_output()
+                    if not configured:
+                        if gadget is not None:
+                            os.close(gadget)
+                            gadget = None
+                        desktop_ready = False
+                        bridge.stop_automation()
+                        gadget_status = "Waiting for desktop USB."
+                except OSError as error:
+                    if gadget is not None:
+                        os.close(gadget)
+                        gadget = None
+                    desktop_ready = False
+                    bridge.stop_automation()
+                    gadget_status = f"USB gadget unavailable: {error}"
+
+            state.status = f"{receiver_status} {gadget_status} Dropped report batches: {bridge.dropped}."
+            mouse_fd = reader.device.fd if reader else None
+            if not bridge.reports or gadget is None:
+                writable = []
+            else:
+                writable = [gadget]
+            readable, _, _ = select.select(
+                [] if mouse_fd is None else [mouse_fd], writable, [],
+                min(bridge.next_timeout(now), max(0, check_usb_at - now)),
+            )
+            if readable:
+                try:
+                    reader.read(bridge, desktop_ready)
+                except OSError as error:
+                    reader.device.close()
+                    reader = None
+                    bridge.resync(0)
+                    receiver_status = f"Receiver disconnected: {error}"
+            if gadget is None:
+                bridge.reports.clear()
+                continue
+            bridge.tick(time.monotonic())
+            try:
+                while bridge.reports:
+                    if os.write(gadget, bridge.reports[0]) != REPORT_SIZE:
+                        raise OSError(errno.EIO, "Incomplete HID report")
+                    bridge.reports.popleft()
+                    desktop_ready = True
+                    gadget_status = "Desktop USB connected."
+            except BlockingIOError:
+                pass
+            except OSError as error:
+                os.close(gadget)
+                gadget = None
+                desktop_ready = False
+                bridge.stop_automation()
+                bridge.reports.clear()
+                gadget_status = f"Desktop USB unavailable: {error}"
+    finally:
+        if reader:
+            reader.device.close()
+        if gadget is not None:
+            try:
+                if select.select([], [gadget], [], 0.1)[1]:
+                    os.write(gadget, bytes(REPORT_SIZE))
+            except OSError:
+                pass
+            os.close(gadget)
+
+
+def render_page(state, csrf, notice=""):
+    s = state.settings
+    esc = html.escape
+    choices = receivers()
+    if s.receiver and s.receiver not in choices:
+        choices.append(s.receiver)
+    devices = '<option value="">Select a receiver</option>'
+    for device in choices:
+        selected = " selected" if device == s.receiver else ""
+        devices += f'<option value="{esc(device)}"{selected}>{esc(Path(device).name)}</option>'
+
+    def button_select(field, label):
+        value = getattr(s, field)
+        options = "".join(
+            f'<option value="{i}"{" selected" if i == value else ""}>{esc(name)}</option>'
+            for i, name in enumerate(BUTTONS)
+        )
+        return f'<label>{label}<select name="{field}">{options}</select></label>'
+
+    def checkbox(field, label):
+        checked = " checked" if getattr(s, field) else ""
+        return f'<label><input type="checkbox" name="{field}" value="1"{checked}> {label}</label>'
+
+    def number(field, label, maximum):
+        return f'<label>{label}<input type="number" name="{field}" value="{getattr(s, field)}" min="1" max="{maximum}" required></label>'
+
+    return f"""<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HWAC Mouse Bridge</title>
+<style>
+:root {{ color-scheme: light dark; font: 16px system-ui, sans-serif }}
+body {{ max-width: 40rem; margin: 2rem auto; padding: 0 1rem }}
+fieldset {{ margin: 1rem 0; padding: 1rem; border: 1px solid; border-radius: .5rem }}
+label {{ display: block; margin: .6rem 0 }}
+select, input[type=number] {{ display: block; margin-top: .2rem; max-width: 100%; font: inherit }}
+button {{ font: inherit; padding: .6rem 1rem }}
+</style>
+<h1>HWAC Mouse Bridge</h1>
+<p>{esc(state.status)}</p>
+{f'<p role="status">{esc(notice)}</p>' if notice else ''}
+<form method="post" action="/">
+<input type="hidden" name="csrf" value="{csrf}">
+<fieldset><legend>USB receiver</legend><label>Mouse input<select name="receiver">{devices}</select></label></fieldset>
+<fieldset><legend>Repeat click</legend>
+{checkbox("repeat", "Enable repeat while the trigger is held")}
+{button_select("trigger", "Trigger button")}
+{button_select("output", "Button to click")}
+{checkbox("suppress_trigger", "Keep the trigger press on the Pi")}
+{number("hold_min", "Minimum hold (ms)", 1000)}
+{number("hold_max", "Maximum hold (ms)", 1000)}
+{number("interval_min", "Minimum press-to-press interval (ms)", 10000)}
+{number("interval_max", "Maximum press-to-press interval (ms)", 10000)}
+</fieldset>
+<fieldset><legend>Pull-down</legend>
+{checkbox("pull_down", "Enable while physical left and right buttons are held")}
+{number("pull_speed", "Downward speed (counts per second)", 1000)}
+</fieldset>
+<button>Apply settings</button>
+</form>
+</html>"""
+
+
+def serve(state, port):
+    csrf = secrets.token_urlsafe(32)
+
+    class Handler(BaseHTTPRequestHandler):
+        def respond(self, status, notice=""):
+            body = render_page(state, csrf, notice).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Frame-Options", "DENY")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def allowed(self):
+            return self.headers.get("Host") == f"127.0.0.1:{self.server.server_port}"
+
+        def do_GET(self):
+            if not self.allowed():
+                self.send_error(403)
+            elif self.path not in ("/", "/?saved=1"):
+                self.send_error(404)
+            else:
+                self.respond(200, "Settings saved." if self.path != "/" else "")
+
+        def do_POST(self):
+            origin = f"http://127.0.0.1:{self.server.server_port}"
+            if not self.allowed() or self.headers.get("Origin") not in (None, origin):
+                self.send_error(403)
+                return
+            if self.path != "/":
+                self.send_error(404)
+                return
+            self.connection.settimeout(5)
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 4096:
+                    raise ValueError("Invalid configuration request.")
+                data = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True, max_num_fields=16)
+                def value(name, default=""):
+                    return data.get(name, [default])[0]
+                if not secrets.compare_digest(value("csrf"), csrf):
+                    self.send_error(403)
+                    return
+                receiver = value("receiver")
+                if receiver and receiver != state.settings.receiver and receiver not in receivers():
+                    raise ValueError("Select a connected mouse receiver.")
+                settings = {"receiver": receiver}
+                for field in fields(Settings):
+                    if field.name == "receiver":
+                        continue
+                    settings[field.name] = value(field.name) == "1" if field.type is bool else int(value(field.name))
+                state.save(Settings(**settings))
+            except (ValueError, OSError):
+                self.respond(400, "Settings rejected. Check the receiver, button choices, and timing ranges.")
+                return
+            self.send_response(303)
+            self.send_header("Location", "/?saved=1")
+            self.end_headers()
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=Path.home() / ".config/hwac-pi/settings.json")
+    parser.add_argument("--hid", default="/dev/hidg0")
+    parser.add_argument("--udc-state", type=Path, help="USB controller state file for a manually configured gadget")
+    parser.add_argument("--port", type=int, default=8765, help="Loopback settings port, accessed through SSH")
+    args = parser.parse_args()
+    import evdev
+    if args.udc_state is None:
+        controller = Path("/sys/kernel/config/usb_gadget/hwac_mouse/UDC").read_text().strip()
+        if not controller:
+            parser.error("Start the USB mouse gadget before launching the service.")
+        args.udc_state = Path("/sys/class/udc") / controller / "state"
+    state = State(args.config)
+    stop = threading.Event()
+    with serve(state, args.port) as server:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            signal.signal(signum, lambda *_: stop.set())
+        web = threading.Thread(target=server.serve_forever, daemon=True)
+        web.start()
+        print(f"Configuration via SSH forwarding to 127.0.0.1:{args.port}", flush=True)
+        try:
+            run_bridge(state, args.hid, args.udc_state, stop, evdev)
+        finally:
+            server.shutdown()
+            web.join()
+
+
+if __name__ == "__main__":
+    main()

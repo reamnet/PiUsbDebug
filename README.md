@@ -1,5 +1,7 @@
 # HWAC
 
+The `v3` branch includes a standalone [Raspberry Pi 4 mouse bridge](pi_bridge/README.md) with USB receiver passthrough and settings over Ethernet.
+
 A Windows 10/11 x64 controller for keyboard macros, mouse bindings, and Pro Micro USB output. Use keyboard keys, mouse buttons, or supported Logitech HID input to trigger actions. A persistent USB CDC serial connection carries five-byte commands; the ATmega32U4 sends mouse reports and times button release. One USB cable supplies power, serial communication, and the HID mouse interface. No GPIO, soldering, AutoHotkey, Interception, or custom Windows input driver is used.
 
 This board is a separate USB mouse alongside your existing mouse. It uses the board package's USB vendor and product IDs. Firmware 1.6.0 adds a [dedicated USB mouse mode](docs/firmware-setup.md#dedicated-usb-mouse-mode) with separate HID interfaces for the mouse and F24 keyboard. Compatibility depends on Windows and the receiving application. This project does not bypass application security or anti-cheat protections.
