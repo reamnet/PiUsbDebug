@@ -193,6 +193,8 @@ Use **Optional mouse sequence** to loop several mouse-button clicks while holdin
 
 The **Hide the trigger** option clears the chosen bit in the captured Logitech button notification. The receiver's HID++ commands and replies continue through the relay for G HUB. The mouse may still perform DPI changes or other actions configured on board. The native mapping currently uses the captured G502 X notification layout. Run the same FunctionFS command without `--enable-mappings` for plain forwarding.
 
+If movement stutters in native mapping mode, move the mouse continuously for a few seconds and stop the relay with Ctrl+C. The terminal prints recent receiver intervals, time spent before submitting to Windows, and desktop write durations as median, 95th percentile, and maximum. The mouse report queue wait count shows how often Windows forwarding fell behind the receiver during the run.
+
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
 ## Replace the USB descriptor after an update

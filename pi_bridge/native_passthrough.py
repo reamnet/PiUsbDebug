@@ -5,6 +5,7 @@ from contextlib import contextmanager, nullcontext
 import errno
 import os
 from pathlib import Path
+from queue import Empty, Full, Queue
 import select
 import signal
 import struct
@@ -17,9 +18,11 @@ from .gadgetfs_probe import (
 )
 from .logitech_capture import REPORT_LENGTHS
 from .receiver_info import attribute
+from .timing import MotionTiming
 from .usb_receiver import PIPE, ReceiverUSB, USBError
 
 RECOVERABLE_EP0_ERRORS = (errno.EAGAIN, errno.EIDRM, errno.EL2HLT)
+MOUSE_QUEUE_SIZE = 4
 
 
 def configuration_blob(descriptors):
@@ -173,35 +176,94 @@ def forward_control(usb, fd, setup, trace=False, *, read_payload=read_out, repea
 def relay_interrupt(usb, endpoint, fd, stop, counts, trace=False, repeat=None):
     address = endpoint[2]
     packet_size = int.from_bytes(endpoint[4:6], "little")
-    mouse_repeat = repeat if address == 0x81 else None
     vendor_trigger = repeat if address == 0x83 else None
     try:
         while not stop.is_set():
-            if mouse_repeat is None:
-                report = usb.interrupt_in(address, packet_size)
-            else:
-                report = usb.interrupt_in(address, packet_size, timeout_ms=2)
-            if stop.is_set():
-                break
-            if report is not None:
+            report = usb.interrupt_in(address, packet_size)
+            if report is not None and not stop.is_set():
                 counts[0] += 1
-            generated = None
-            if mouse_repeat is not None:
-                report, generated = mouse_repeat.mouse_reports(report, time.monotonic())
-            if report is not None:
                 if vendor_trigger is not None:
                     report = vendor_trigger.vendor_report(report)
                 write_exact(fd, report)
                 counts[1] += 1
                 if trace and address == 0x83:
                     hidpp_trace("HID++ reply forwarded", report)
-            if generated is not None and not stop.is_set():
-                write_exact(fd, generated)
-                counts[1] += 1
     except (OSError, USBError) as error:
         if not stop.is_set():
             print(f"Endpoint {address:02x} stopped: {error}", flush=True)
             stop.set()
+
+
+def relay_mapped_mouse(usb, endpoint, fd, stop, counts, repeat):
+    address = endpoint[2]
+    packet_size = int.from_bytes(endpoint[4:6], "little")
+    pending = Queue(maxsize=MOUSE_QUEUE_SIZE)
+    timing = MotionTiming()
+    queue_waits = 0
+
+    def receive():
+        nonlocal queue_waits
+        try:
+            while not stop.is_set():
+                packet = usb.interrupt_in(address, packet_size)
+                if packet is None or stop.is_set():
+                    continue
+                now = time.monotonic()
+                timing.received(now, now, False)
+                counts[0] += 1
+                item = (packet, now)
+                try:
+                    pending.put_nowait(item)
+                except Full:
+                    queue_waits += 1
+                    # Bound the backlog while retaining every report in order.
+                    while not stop.is_set():
+                        try:
+                            pending.put(item, timeout=0.02)
+                        except Full:
+                            continue
+                        break
+        except (OSError, USBError) as error:
+            if not stop.is_set():
+                print(f"Mouse receiver read stopped: {error}", flush=True)
+                stop.set()
+
+    # The receiver can poll even while a previous report waits for a desktop
+    # USB transaction. A short queue wait drives the macro's idle deadlines.
+    reader = threading.Thread(target=receive, name="native-mouse-receiver", daemon=True)
+    reader.start()
+    try:
+        while not stop.is_set():
+            try:
+                packet, received_at = pending.get(timeout=0.002)
+            except Empty:
+                packet = received_at = None
+            if stop.is_set():
+                break
+            packet, generated = repeat.mouse_reports(packet, time.monotonic())
+            if packet is not None:
+                submitted_at = time.monotonic()
+                write_exact(fd, packet)
+                timing.submit_delays.append(submitted_at - received_at)
+                timing.gadget_delays.append(time.monotonic() - submitted_at)
+                counts[1] += 1
+            if generated is not None and not stop.is_set():
+                write_exact(fd, generated)
+                counts[1] += 1
+    except OSError as error:
+        if not stop.is_set():
+            print(f"Mouse desktop write stopped: {error}", flush=True)
+            stop.set()
+    finally:
+        stop.set()
+        reader.join()
+        print(f"Mouse report queue waits: {queue_waits}.", flush=True)
+        for label, samples in (
+            ("Receiver report interval", timing.intervals),
+            ("Receiver read to desktop submit", timing.submit_delays),
+            ("Desktop write duration", timing.gadget_delays),
+        ):
+            print(timing.describe(label, samples), flush=True)
 
 
 def start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts, trace, repeat=None):
@@ -212,9 +274,11 @@ def start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts,
         for interface, fd in zip(layout, endpoints):
             endpoint = interface["endpoint"]
             counts = report_counts.setdefault(endpoint[2], [0, 0])
-            thread = threading.Thread(
-                target=relay_interrupt, args=(usb, endpoint, fd, stop, counts, trace, repeat), daemon=True,
-            )
+            args = (usb, endpoint, fd, stop, counts)
+            if repeat is not None and endpoint[2] == 0x81:
+                thread = threading.Thread(target=relay_mapped_mouse, args=(*args, repeat), daemon=True)
+            else:
+                thread = threading.Thread(target=relay_interrupt, args=(*args, trace, repeat), daemon=True)
             thread.start()
             threads.append(thread)
     finally:

@@ -11,7 +11,7 @@ from urllib.parse import urlencode
 
 from .logitech_controls import HEADER
 from .native_mouse import mouse_report
-from .native_passthrough import forward_control, relay_interrupt
+from .native_passthrough import forward_control, relay_mapped_mouse
 from .native_repeat import NativeRepeat, RepeatSettings, repeat_settings
 from .service import serve
 
@@ -166,26 +166,67 @@ class NativeRepeatTests(unittest.TestCase):
         stop = threading.Event()
         counts = [0, 0]
         endpoint = bytes((7, 5, 0x81, 3, 8, 0, 1))
+        written = []
+        down = b"\x02\x03" + STILL[2:]
 
-        def capture(_address, _size, *, timeout_ms):
-            self.assertEqual(timeout_ms, 2)
-            call = usb.interrupt_in.call_count
-            if call == 1:
+        def capture(_address, _size):
+            if usb.interrupt_in.call_count == 1:
                 return PHYSICAL
-            if call == 2:
-                self.repeat.vendor_report(vendor_buttons(0x02))
-            elif call == 3:
-                self.repeat.vendor_report(vendor_buttons())
-            else:
+            if not stop.wait(timeout=1):
                 stop.set()
             return None
 
+        def write(_fd, packet):
+            written.append(packet)
+            if packet == PHYSICAL:
+                self.repeat.vendor_report(vendor_buttons(0x02))
+            elif packet == down:
+                self.repeat.vendor_report(vendor_buttons())
+            elif packet == STILL:
+                stop.set()
+
         usb.interrupt_in.side_effect = capture
-        with patch("pi_bridge.native_passthrough.write_exact") as write:
-            relay_interrupt(usb, endpoint, 99, stop, counts, repeat=self.repeat)
-        self.assertEqual([call.args[1] for call in write.call_args_list],
-                         [PHYSICAL, b"\x02\x03" + STILL[2:], STILL])
+        with patch("pi_bridge.native_passthrough.write_exact", side_effect=write):
+            relay_mapped_mouse(usb, endpoint, 99, stop, counts, self.repeat)
+        usb.interrupt_in.assert_called_with(0x81, 8)
+        self.assertEqual(written, [PHYSICAL, down, STILL])
         self.assertEqual(counts, [1, 3])
+
+    def test_receiver_keeps_reading_while_desktop_write_is_blocked(self):
+        usb = Mock()
+        stop = threading.Event()
+        write_started = threading.Event()
+        next_read = threading.Event()
+        counts = [0, 0]
+        endpoint = bytes((7, 5, 0x81, 3, 8, 0, 1))
+        written = []
+        moved = b"\x02\x00" + PHYSICAL[2:]
+
+        def capture(_address, _size):
+            call = usb.interrupt_in.call_count
+            if call == 1:
+                return PHYSICAL
+            if call == 2 and write_started.wait(timeout=1):
+                return moved
+            next_read.set()
+            if not stop.wait(timeout=1):
+                stop.set()
+            return None
+
+        def write(_fd, packet):
+            written.append(packet)
+            if packet == PHYSICAL:
+                write_started.set()
+                if not next_read.wait(timeout=1):
+                    stop.set()
+            else:
+                stop.set()
+
+        usb.interrupt_in.side_effect = capture
+        with patch("pi_bridge.native_passthrough.write_exact", side_effect=write):
+            relay_mapped_mouse(usb, endpoint, 99, stop, counts, self.repeat)
+        self.assertEqual(written, [PHYSICAL, moved])
+        self.assertEqual(counts, [2, 2])
 
     def test_native_settings_page_updates_persisted_repeat_without_restarting(self):
         def start_server(*args, **kwargs):
