@@ -1,0 +1,65 @@
+import struct
+import threading
+import unittest
+from unittest.mock import Mock, patch
+
+from . import functionfs_passthrough as backend
+from .gadgetfs_probe import make_probe_configuration, receiver_layout
+
+ENDPOINTS = [
+    bytes((7, 5, address, 3, size, 0, 1))
+    for address, size in zip((0x81, 0x82, 0x83), (8, 8, 32))
+]
+
+
+def descriptors_with_interface_strings():
+    probe, _ = make_probe_configuration(ENDPOINTS, 54)
+    data = bytearray(probe[-18:] + probe[4:-18])
+    data[35] = 6  # iInterface on interface 0.
+    data[85] = 9  # iInterface on interface 2.
+    return bytes(data)
+
+
+class FunctionFSPassthroughTests(unittest.TestCase):
+    def test_ffs_blob_keeps_three_hid_interfaces_and_maps_usb_strings(self):
+        actual = descriptors_with_interface_strings()
+        strings = {6: "Mouse", 9: "Management"}
+        desc, text = backend.function_descriptors(actual, strings.__getitem__, 0x409)
+        self.assertEqual(struct.unpack("<IIII", desc[:16]), (3, len(desc), 1, 9))
+        self.assertEqual([desc[24], desc[49], desc[74]], [1, 0, 2])
+        self.assertEqual(struct.unpack("<IIIIH", text[:18]), (2, len(text), 2, 1, 0x409))
+        self.assertEqual(text[18:], b"Mouse\0Management\0")
+        native = actual[:27] + desc[16:]
+        self.assertEqual([entry["endpoint"] for entry in receiver_layout(native)], ENDPOINTS)
+
+    def test_functionfs_reads_a_seven_byte_control_write_then_forwards_it(self):
+        actual = descriptors_with_interface_strings()
+        payload = bytes.fromhex("10 01 00 1f 00 00 00")
+        usb = Mock()
+        enable = backend.FUNCTIONFS_EVENT.pack(bytes(8), backend.FUNCTIONFS_ENABLE)
+        setup = backend.FUNCTIONFS_EVENT.pack(backend.SETUP.pack(0x21, 9, 0x0210, 2, 7), backend.FUNCTIONFS_SETUP)
+        disable = backend.FUNCTIONFS_EVENT.pack(bytes(8), backend.FUNCTIONFS_DISABLE)
+        threads = []
+        started = Mock()
+        with (
+            patch.object(backend.os, "read", side_effect=(enable, setup, payload, disable)) as read,
+            patch.object(backend.select, "select", return_value=([9], [], [])),
+            patch.object(backend, "start_interrupt_relays", side_effect=lambda *args: threads.append(started)),
+        ):
+            backend.run_functionfs(9, [10, 11, 12], receiver_layout(actual), usb, 5, False,
+                                   threading.Event(), threads, {})
+        self.assertEqual([call.args for call in read.call_args_list], [(9, 12), (9, 12), (9, 7), (9, 12)])
+        usb.control.assert_called_once_with(0x21, 9, 0x0210, 2, payload)
+
+    def test_string_descriptor_reads_real_utf16_and_rejects_invalid_length(self):
+        usb = Mock()
+        usb.control.side_effect = (b"\x04\x03\x09\x04", b"\x06\x03A\x00B\x00", b"\x06\x03A\x00")
+        language = backend.usb_string_language(usb)
+        self.assertEqual(language, 0x409)
+        self.assertEqual(backend.read_usb_string(usb, 2, language), "AB")
+        with self.assertRaises(ValueError):
+            backend.read_usb_string(usb, 2, language)
+
+
+if __name__ == "__main__":
+    unittest.main()

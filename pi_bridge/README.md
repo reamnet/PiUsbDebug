@@ -160,6 +160,21 @@ Check Device Manager for the receiver, try moving and clicking, and check whethe
 
 If G HUB recognizes the mouse but a setting does not take effect, run the native test with `--trace-hidpp`. Change one setting and note which one you changed. The trace shows HID++ command and reply headers with their feature, function, and software IDs, plus any receiver error code. Report payloads are omitted. An accepted USB write can still be followed by a HID++ error or no reply.
 
+#### Try FunctionFS for interrupted G HUB requests
+
+If standard mouse input works through GadgetFS but G HUB discovery fails on an interrupted control write, stop the regular bridge or native relay first. As root, run:
+
+```bash
+cd ~/PiUsbDebug
+git pull --ff-only origin main
+bash pi_bridge/gadget.sh stop
+if mountpoint -q /run/hwac-gadgetfs; then umount /run/hwac-gadgetfs; fi
+modprobe libcomposite
+python3 -m pi_bridge.native_passthrough --backend functionfs --connect --seconds 120 --trace-hidpp
+```
+
+FunctionFS queues each USB control write when the relay reads it rather than prequeuing the data in GadgetFS. The relay creates and removes a separate gadget for the timed test. When it reports that Windows enabled the receiver interfaces, reopen G HUB and try one DPI change if the mouse appears. Record any FunctionFS interruption and whether the seven-byte HID++ write is accepted and receives a reply. The physical Windows test is still required.
+
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
 ## Replace the USB descriptor after an update
@@ -196,4 +211,4 @@ For an update that changes only the Python bridge, stop it with Ctrl+C and run `
 
 ## Validation
 
-From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, and simulated GadgetFS enumeration and report forwarding. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
+From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough pi_bridge.test_functionfs_passthrough` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, and simulated GadgetFS and FunctionFS report forwarding. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.

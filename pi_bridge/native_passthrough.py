@@ -1,6 +1,7 @@
 """Experimental unmodified report forwarding for the physical C547 receiver."""
 
 import argparse
+from contextlib import contextmanager
 import errno
 import os
 from pathlib import Path
@@ -47,6 +48,17 @@ def control_read_timed_out(_signal, _frame):
     raise TimeoutError("Windows did not finish the USB control OUT transfer.")
 
 
+@contextmanager
+def control_deadline():
+    previous_handler = signal.signal(signal.SIGALRM, control_read_timed_out)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, 0.5)
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous_handler)
+
+
 def read_out(fd, length):
     try:
         return os.read(fd, length)
@@ -55,15 +67,12 @@ def read_out(fd, length):
         # wait queue wake the EP0 thread immediately on transfer completion.
         pass
 
-    previous_handler = signal.signal(signal.SIGALRM, control_read_timed_out)
     try:
         os.set_blocking(fd, True)
-        signal.setitimer(signal.ITIMER_REAL, 0.5)
-        data = os.read(fd, length)
+        with control_deadline():
+            data = os.read(fd, length)
     finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
         os.set_blocking(fd, False)
-        signal.signal(signal.SIGALRM, previous_handler)
 
     # A replacement SETUP can arrive while GadgetFS is in its blocking read.
     # In event mode a zero-length read returns EINVAL without consuming events.
@@ -99,7 +108,7 @@ def hidpp_trace(label, report):
           f"function {function >> 4:x}, software ID {function & 0x0f:x}{error}.", flush=True)
 
 
-def forward_control(usb, fd, setup, trace=False):
+def forward_control(usb, fd, setup, trace=False, *, read_payload=read_out):
     request_type, request, value, index, length = setup
     incoming = bool(request_type & 0x80)
     if request_type == 0x01 and request == 0x0B and index < 3 and value == 0 and length == 0:
@@ -108,7 +117,7 @@ def forward_control(usb, fd, setup, trace=False):
     if length > GADGETFS_CONTROL_LIMIT or not supported_control(request_type, request, value, index):
         print(f"Unforwarded setup {setup_details(setup)}.", flush=True)
         if length and not incoming:
-            read_out(fd, length)
+            read_payload(fd, length)
         else:
             stall(fd, incoming, length)
         return
@@ -118,7 +127,7 @@ def forward_control(usb, fd, setup, trace=False):
     if incoming:
         data = length
     else:
-        data = read_out(fd, length) if length else b""
+        data = read_payload(fd, length) if length else b""
         if len(data) != length:
             report_id = value & 0xff
             # Windows can end an OUT transaction early. Relay a complete,
@@ -175,6 +184,28 @@ def relay_interrupt(usb, endpoint, fd, stop, counts, trace=False):
             stop.set()
 
 
+def start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts, trace):
+    # The timer interrupts only the main control reader. New threads
+    # inherit this blocked mask for SIGALRM.
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+    try:
+        for interface, fd in zip(layout, endpoints):
+            endpoint = interface["endpoint"]
+            counts = report_counts.setdefault(endpoint[2], [0, 0])
+            thread = threading.Thread(
+                target=relay_interrupt, args=(usb, endpoint, fd, stop, counts, trace), daemon=True,
+            )
+            thread.start()
+            threads.append(thread)
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+
+
+def print_report_counts(report_counts):
+    for address, (received, forwarded) in sorted(report_counts.items()):
+        print(f"Endpoint {address:02x}: {received} reports read, {forwarded} writes completed.", flush=True)
+
+
 def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds, trace=False):
     stop = threading.Event()
     ep0 = os.open(gadgetfs / controller, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -224,20 +255,7 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds, trace=F
                 endpoints.append(ep)
                 write_exact(ep, struct.pack("=I", 1) + endpoint)
             os.read(ep0, 0)
-            # The timer interrupts only the main EP0 reader. New threads
-            # inherit this blocked mask for SIGALRM.
-            previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
-            try:
-                for interface, ep in zip(layout, endpoints):
-                    endpoint = interface["endpoint"]
-                    counts = report_counts.setdefault(endpoint[2], [0, 0])
-                    thread = threading.Thread(
-                        target=relay_interrupt, args=(usb, endpoint, ep, stop, counts, trace), daemon=True,
-                    )
-                    thread.start()
-                    threads.append(thread)
-            finally:
-                signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+            start_interrupt_relays(usb, layout, endpoints, stop, threads, report_counts, trace)
             print("Windows configured the receiver; forwarding interrupt input on 81, 82 and 83.", flush=True)
         if stop.is_set():
             raise OSError("An interrupt relay stopped. See the endpoint error above.")
@@ -251,8 +269,7 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds, trace=F
             thread.join(timeout=2)
         for fd in endpoints:
             os.close(fd)
-        for address, (received, forwarded) in sorted(report_counts.items()):
-            print(f"Endpoint {address:02x}: {received} reports read, {forwarded} writes completed.", flush=True)
+        print_report_counts(report_counts)
 
 
 def main():
@@ -260,7 +277,8 @@ def main():
     parser.add_argument("--config", type=Path, default=Path.home() / ".config/hwac-pi/settings.json")
     parser.add_argument("--gadgetfs", type=Path, default=Path("/run/hwac-gadgetfs"))
     parser.add_argument("--seconds", type=int, choices=range(5, 181), metavar="5-180", default=90)
-    parser.add_argument("--connect", action="store_true", help="Claim the receiver and attach it to Windows through GadgetFS")
+    parser.add_argument("--connect", action="store_true", help="Claim the receiver and attach it to Windows")
+    parser.add_argument("--backend", choices=("gadgetfs", "functionfs"), default="gadgetfs")
     parser.add_argument("--trace-hidpp", action="store_true", help="Log vendor command and reply headers without payloads")
     args = parser.parse_args()
     try:
@@ -268,7 +286,7 @@ def main():
         descriptors = (device / "descriptors").read_bytes()
         layout = receiver_layout(descriptors)
         if any(item["report_length"] > GADGETFS_CONTROL_LIMIT for item in layout):
-            raise ValueError("A receiver report descriptor exceeds GadgetFS's control transfer limit.")
+            raise ValueError("A receiver report descriptor exceeds this experiment's control transfer limit.")
         controllers = list(Path("/sys/class/udc").iterdir())
         if len(controllers) != 1:
             raise ValueError("Expected one USB device controller.")
@@ -276,11 +294,12 @@ def main():
             active = Path("/sys/kernel/config/usb_gadget/hwac_mouse/UDC")
             if active.exists() and active.read_text().strip():
                 raise ValueError("Stop the regular HWAC gadget before connecting the native receiver.")
-            mounted = subprocess.check_output(
-                ["findmnt", "-n", "-o", "FSTYPE", "--mountpoint", str(args.gadgetfs)], text=True
-            ).strip()
-            if mounted != "gadgetfs":
-                raise ValueError("Mount GadgetFS at the specified path first.")
+            if args.backend == "gadgetfs":
+                mounted = subprocess.check_output(
+                    ["findmnt", "-n", "-o", "FSTYPE", "--mountpoint", str(args.gadgetfs)], text=True
+                ).strip()
+                if mounted != "gadgetfs":
+                    raise ValueError("Mount GadgetFS at the specified path first.")
         with ReceiverUSB(int(attribute(device / "busnum")), int(attribute(device / "devnum"))) as usb:
             # Verify the still-connected device before claiming its interfaces.
             if usb.control(0x80, 6, 0x0100, 0, 18) != descriptors[:18]:
@@ -289,7 +308,13 @@ def main():
                 print("Physical C547 receiver and its three interface descriptors verified. No interfaces claimed.")
                 return 0
             usb.claim(range(3))
-            passthrough(args.gadgetfs, controllers[0].name, descriptors, layout, usb, args.seconds, args.trace_hidpp)
+            if args.backend == "functionfs":
+                from .functionfs_passthrough import passthrough_functionfs
+                passthrough_functionfs(
+                    controllers[0].name, descriptors, layout, usb, args.seconds, args.trace_hidpp,
+                )
+            else:
+                passthrough(args.gadgetfs, controllers[0].name, descriptors, layout, usb, args.seconds, args.trace_hidpp)
     except KeyboardInterrupt:
         return 0
     except (OSError, USBError, ValueError, struct.error, subprocess.CalledProcessError) as error:
