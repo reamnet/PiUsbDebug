@@ -8,6 +8,8 @@ BUTTONS = ("Left", "Right", "Middle", "Side", "Extra", "Forward", "Back", "Task"
 INPUT_BUTTONS = tuple("BTN_" + name.upper() for name in BUTTONS) + (
     tuple(f"BTN_{i}" for i in range(10)) + tuple(f"BTN_TRIGGER_HAPPY{i}" for i in range(1, 41))
 )
+LOGITECH_BUTTONS = ("LOGITECH_G6", "LOGITECH_G7", "LOGITECH_G8", "LOGITECH_G9")
+INPUT_BUTTONS += LOGITECH_BUTTONS
 WHEEL_DIRECTIONS = ("Up", "Down", "Right", "Left")
 SCROLL_ACTIONS = tuple(f"Scroll {direction}" for direction in WHEEL_DIRECTIONS)
 LEFT, RIGHT = 1, 2
@@ -36,6 +38,7 @@ class Settings:
     interval_max: int = 160
     pull_down: bool = False
     pull_speed: int = 30
+    logitech_g502: bool = False
     button_map: dict[str, str] = field(default_factory=dict)
     wheel_map: dict[str, str] = field(default_factory=dict)
 

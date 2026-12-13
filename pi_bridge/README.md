@@ -68,6 +68,8 @@ Under **Button and wheel mapping**, press one physical control and refresh the p
 
 The selected Linux mouse interface determines which extra buttons are available. A DPI, profile, or other control handled inside the mouse or receiver might produce no Linux button event. If a button never appears, share the mouse model, the button you pressed, and **Receiver details** from the settings page. That panel identifies the selected USB interface and the other interfaces on the same receiver. Windows still sees the bridge's generic mouse at this stage.
 
+For the captured **G502 X RGB receiver profile (046d:c547, paired slot 1)**, enable **G502 X G6–G9** and apply settings. The four Logitech buttons then appear as mapping rows and repeat-trigger choices. G6 is DPI Shift. Assigning a bridge action does not suppress any DPI or profile action performed inside the mouse. The Pi service account needs read access to the same vendor `/dev/hidrawN` node shown by the capture tool. Leave this profile off for other mouse models sharing the receiver ID.
+
 #### Diagnose missing controls on receiver 046d:c547
 
 While the bridge is running, open a second SSH session and run the capture from the Pi checkout:
@@ -85,7 +87,19 @@ sudo python3 -m pi_bridge.logitech_capture --config "$HOME/.config/hwac-pi/setti
 
 Some controls act inside the mouse. If they produce no default notification, Solaar can query supported HID++ features on the Pi. Read-only discovery starts with `solaar show` and `solaar config "DEVICE NAME" divert-keys`, using the device name from `show`. Diverting a control can replace its normal action with a HID++ notification. Leave DPI controls in **Regular** mode while testing their built-in behavior.
 
-A native USB proxy would need to forward receiver enumeration, ordinary mouse reports, and vendor requests in both directions. This capture only identifies possible interception points. It does not forward the receiver's USB interfaces to Windows.
+### Check native passthrough support
+
+A native USB proxy has to handle the receiver's USB interfaces, class and vendor requests, and reports in both directions before selectively intercepting a control. The generic bridge and the captured G6–G9 mappings use a separate USB gadget and do not expose those interfaces to G HUB. Check the Pi's installed kernel before trying a native proxy:
+
+```bash
+uname -r
+ls /sys/class/udc
+modinfo -F filename raw_gadget
+modinfo -F filename gadgetfs
+ls -l /dev/raw-gadget
+```
+
+A missing `/dev/raw-gadget` node can mean the module is unloaded or unavailable. The commands above only inspect the system and can be run while the mouse bridge is active. A native experiment will need exclusive use of the Pi's USB device controller and should first verify ordinary mouse input and G HUB traffic with all interception off.
 
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 

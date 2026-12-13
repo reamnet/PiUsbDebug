@@ -12,10 +12,12 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlencode
 
 from .bridge import BUTTONS, INPUT_BUTTONS, MAX_REPORTS, MouseBridge, Settings, motion_reports
 from .logitech_capture import is_notification, vendor_hidraw_nodes
+from .logitech_controls import BUTTON_BITS, LogitechControls, decode_buttons
 from .receiver_info import usb_receiver_info
 from .service import State, run_bridge, serve, usb_report
 from .timing import MotionTiming
@@ -404,6 +406,35 @@ class ReceiverInfoTests(unittest.TestCase):
         self.assertFalse(is_notification(g6_down[:3] + b"\x02" + g6_down[4:]))
         self.assertFalse(is_notification(b"\x01" + g6_down[1:]))
         self.assertFalse(is_notification(g6_down[:8]))
+
+
+class LogitechControlTests(unittest.TestCase):
+    def test_captured_presses_and_release_decode_independently(self):
+        payloads = ("00 00 10", "04 00 00", "02 00 00", "01 00 00")
+        for payload, bit in zip(payloads, BUTTON_BITS):
+            report = bytes.fromhex("11 01 0c 00 " + payload) + bytes(13)
+            self.assertEqual(decode_buttons(report), bit)
+        self.assertEqual(decode_buttons(bytes.fromhex("11 01 0c 00 07 00 10") + bytes(13)), sum(BUTTON_BITS))
+        self.assertEqual(decode_buttons(bytes.fromhex("11 01 0c 00") + bytes(16)), 0)
+        self.assertIsNone(decode_buttons(bytes.fromhex("11 01 0b 00 10 01") + bytes(14)))
+        self.assertIsNone(decode_buttons(bytes.fromhex("11 02 0c 00") + bytes(16)))
+
+    def test_read_only_vendor_events_keep_edges_and_can_use_existing_mappings(self):
+        button_down = bytes.fromhex("11 01 0c 00 00 00 10") + bytes(13)
+        release = button_down[:4] + bytes(16)
+        dpi = bytes.fromhex("11 01 0b 00 10 01") + bytes(14)
+        with patch("pi_bridge.logitech_controls.vendor_hidraw_nodes", return_value=[Path("/dev/hidraw2")]), \
+             patch("pi_bridge.logitech_controls.os.open", return_value=8) as open_node, \
+             patch("pi_bridge.logitech_controls.os.read", side_effect=[button_down, dpi, button_down, release, BlockingIOError()]):
+            controls = LogitechControls("event9")
+            self.assertEqual(open_node.call_args.args[1] & os.O_ACCMODE, os.O_RDONLY)
+            edges = list(controls.read())
+        self.assertEqual(edges, [(0, BUTTON_BITS[0]), (BUTTON_BITS[0], 0)])
+        bridge = MouseBridge(Settings(button_map={"LOGITECH_G6": "Middle"}).validate(), FixedRandom())
+        # Left held physically from before the DPI Shift press until after it.
+        for i, (_, buttons) in enumerate(edges):
+            bridge.frame(1 | buttons, (0, 0, 0, 0), 1 + i, True)
+        self.assertEqual([report.data[0] for report in bridge.reports], [5, 1])
 
 
 if __name__ == "__main__":

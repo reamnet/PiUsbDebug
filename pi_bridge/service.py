@@ -19,7 +19,11 @@ import threading
 import time
 from urllib.parse import parse_qs
 
-from .bridge import BUTTONS, INPUT_BUTTONS, REPORT_SIZE, SCROLL_ACTIONS, WHEEL_DIRECTIONS, MouseBridge, Settings
+from .bridge import (
+    BUTTONS, INPUT_BUTTONS, LOGITECH_BUTTONS, REPORT_SIZE, SCROLL_ACTIONS, WHEEL_DIRECTIONS,
+    MouseBridge, Settings, pressed_buttons,
+)
+from .logitech_controls import LogitechControls
 from .receiver_info import usb_receiver_info
 from .timing import MotionTiming
 
@@ -47,6 +51,7 @@ class State:
         self.receiver_info = ()
         self.controls = ()
         self.last_control = ""
+        self.logitech_status = ""
         self.lock = threading.Lock()
 
     def save(self, settings):
@@ -91,6 +96,47 @@ class Receiver:
         self.axes = [0] * 4
         self.desynced = False
         self.last_control = ""
+        self.logitech = None
+        self.logitech_status = ""
+
+    def configure_logitech(self, enabled):
+        self.close_logitech()
+        self.logitech_status = ""
+        if enabled:
+            try:
+                self.logitech = LogitechControls(Path(self.device.path).resolve().name)
+                self.logitech_status = "G502 X profile is listening for G6–G9."
+            except (OSError, ValueError) as error:
+                self.logitech_status = f"G502 X controls unavailable: {error}"
+
+    def close_logitech(self):
+        if self.logitech:
+            self.logitech.close()
+            self.logitech = None
+
+    def close(self):
+        self.close_logitech()
+        self.device.close()
+
+    @property
+    def combined_buttons(self):
+        return self.buttons | (self.logitech.buttons if self.logitech else 0)
+
+    @property
+    def available_controls(self):
+        return self.controls + (LOGITECH_BUTTONS if self.logitech else ())
+
+    def read_logitech(self, bridge, online):
+        try:
+            for previous, buttons in self.logitech.read():
+                new_press = buttons & ~previous
+                if new_press:
+                    self.last_control = INPUT_BUTTONS[next(pressed_buttons(new_press))]
+                bridge.frame(self.buttons | buttons, (0, 0, 0, 0), time.monotonic(), online)
+        except OSError as error:
+            self.close_logitech()
+            self.logitech_status = f"G502 X controls disconnected: {error}"
+            bridge.resync(self.buttons)
 
     def active_mask(self):
         held = set(self.device.active_keys())
@@ -104,18 +150,19 @@ class Receiver:
                     if event.code == codes.SYN_DROPPED:
                         self.desynced = True
                         timing.last_event = None
-                        bridge.resync(0)
+                        self.buttons = 0
+                        bridge.resync(self.combined_buttons)
                     elif event.code == codes.SYN_REPORT:
                         if self.desynced:
                             self.buttons = self.active_mask()
                             if self.buttons:
-                                bridge.resync(self.buttons)
+                                bridge.resync(self.combined_buttons)
                             self.desynced = False
                         else:
                             now = time.monotonic()
                             if self.axes[0] or self.axes[1]:
                                 timing.received(event.sec + event.usec / 1_000_000, now, self.monotonic_clock)
-                            bridge.frame(self.buttons, self.axes, now, online)
+                            bridge.frame(self.combined_buttons, self.axes, now, online)
                         self.axes = [0] * 4
                 elif not self.desynced and event.type == codes.EV_KEY and event.code in self.keys:
                     index = self.keys[event.code]
@@ -159,24 +206,33 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
             now = time.monotonic()
             settings = state.settings
             if settings is not bridge.settings:
+                toggle_logitech = settings.logitech_g502 != bridge.settings.logitech_g502
                 if settings.receiver != bridge.settings.receiver:
                     if reader:
-                        reader.device.close()
+                        reader.close()
                         reader = None
                     bridge.resync(0)
                     timing = MotionTiming()
                     state.receiver_info = state.controls = ()
                     state.last_control = ""
+                    state.logitech_status = ""
                     retry_receiver = 0.0
                     receiver_status = "Select a receiver in network settings."
                 bridge.configure(settings)
+                if toggle_logitech and reader:
+                    reader.configure_logitech(settings.logitech_g502)
+                    bridge.resync(reader.combined_buttons)
+                    state.controls = reader.available_controls
+                    state.logitech_status = reader.logitech_status
             if reader is None and settings.receiver and now >= retry_receiver:
                 retry_receiver = now + 0.5
                 try:
                     reader = Receiver(settings.receiver, evdev)
-                    bridge.resync(reader.buttons)
+                    reader.configure_logitech(settings.logitech_g502)
+                    bridge.resync(reader.combined_buttons)
                     timing = MotionTiming()
-                    state.controls = reader.controls
+                    state.controls = reader.available_controls
+                    state.logitech_status = reader.logitech_status
                     state.last_control = ""
                     state.receiver_info = usb_receiver_info(Path(settings.receiver).resolve().name)
                     receiver_status = f"Receiver ready: {reader.device.name}"
@@ -219,28 +275,36 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                 state.timing = timing.summary()
                 update_timing_at = now + 0.5
             mouse_fd = reader.device.fd if reader else None
+            logitech_fd = reader.logitech.fd if reader and reader.logitech else None
+            inputs = [fd for fd in (mouse_fd, logitech_fd) if fd is not None]
             if gadget is None or (not bridge.reports and pending_usb_at is None):
                 writable = []
             else:
                 writable = [gadget]
             readable, write_ready, _ = select.select(
-                [] if mouse_fd is None else [mouse_fd], writable, [],
+                inputs, writable, [],
                 min(bridge.next_timeout(now), max(0, check_usb_at - now)),
             )
             if write_ready and pending_usb_at is not None:
                 timing.gadget_delays.append(time.monotonic() - pending_usb_at)
                 pending_usb_at = None
-            if readable:
+            if mouse_fd in readable:
                 try:
                     reader.read(bridge, desktop_ready, timing)
                     state.last_control = reader.last_control
                 except OSError as error:
-                    reader.device.close()
+                    reader.close()
                     reader = None
                     bridge.resync(0)
                     state.receiver_info = state.controls = ()
                     state.last_control = ""
+                    state.logitech_status = ""
                     receiver_status = f"Receiver disconnected: {error}"
+            if reader and logitech_fd in readable:
+                reader.read_logitech(bridge, desktop_ready)
+                state.last_control = reader.last_control
+                state.controls = reader.available_controls
+                state.logitech_status = reader.logitech_status
             if gadget is None:
                 bridge.reports.clear()
                 continue
@@ -274,7 +338,7 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
                 gadget_status = f"Desktop USB unavailable: {error}"
     finally:
         if reader:
-            reader.device.close()
+            reader.close()
         if gadget is not None:
             try:
                 if select.select([], [gadget], [], 0.1)[1]:
@@ -297,12 +361,16 @@ def render_page(state, csrf, notice=""):
 
     visible_buttons = [name for name in INPUT_BUTTONS if (
         name in INPUT_BUTTONS[:len(BUTTONS)] or name in state.controls or name in s.button_map or
-        name == INPUT_BUTTONS[s.trigger]
+        name == INPUT_BUTTONS[s.trigger] or (s.logitech_g502 and name in LOGITECH_BUTTONS)
     )]
 
     def button_label(name):
         if name in INPUT_BUTTONS[:len(BUTTONS)]:
             return f"{BUTTONS[INPUT_BUTTONS.index(name)]} ({name})"
+        if name == "LOGITECH_G6":
+            return "G6 (DPI Shift)"
+        if name in LOGITECH_BUTTONS:
+            return name.removeprefix("LOGITECH_")
         return name
 
     def button_select(field, label, choices):
@@ -312,8 +380,8 @@ def render_page(state, csrf, notice=""):
         )
         return f'<label>{label}<select name="{field}">{options}</select></label>'
 
-    def mapping_select(field, label, current, actions):
-        choices = (("", "Pass through"), *((action, action) for action in actions), ("Ignore", "Ignore"))
+    def mapping_select(field, label, current, actions, default="Pass through"):
+        choices = (("", default), *((action, action) for action in actions), ("Ignore", "Ignore"))
         options = "".join(
             f'<option value="{esc(option)}"{" selected" if option == current else ""}>{esc(text)}</option>'
             for option, text in choices
@@ -353,7 +421,11 @@ button {{ font: inherit; padding: .6rem 1rem }}
 <fieldset><legend>Button and wheel mapping</legend>
 <p>Last control: {esc(state.last_control or "None yet")}. Use a button or wheel, then refresh to identify it.</p>
 <p>Forward, Back, Task, and horizontal scroll output require the extended USB profile.</p>
-{"".join(mapping_select("map_" + name, button_label(name), s.button_map.get(name, ""), (*BUTTONS, *SCROLL_ACTIONS)) for name in visible_buttons)}
+{checkbox("logitech_g502", "Enable G502 X G6–G9 on the captured C547 receiver profile")}
+{f"<p>{esc(state.logitech_status)}</p>" if state.logitech_status else ""}
+{"".join(mapping_select("map_" + name, button_label(name), s.button_map.get(name, ""),
+                        (*BUTTONS, *SCROLL_ACTIONS), "No bridge action" if name in LOGITECH_BUTTONS else "Pass through")
+         for name in visible_buttons)}
 {"".join(mapping_select("wheel_" + name, "Wheel " + name.lower(), s.wheel_map.get(name, ""), WHEEL_DIRECTIONS) for name in WHEEL_DIRECTIONS)}
 </fieldset>
 <fieldset><legend>Repeat click</legend>
