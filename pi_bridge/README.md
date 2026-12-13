@@ -158,6 +158,8 @@ python3 -m pi_bridge.native_passthrough --connect --seconds 120
 
 Check Device Manager for the receiver, try moving and clicking, and check whether G HUB shows the mouse. The relay exits when the timer expires or on Ctrl+C. Restore the regular bridge using the same commands as after the GadgetFS probe above.
 
+If G HUB recognizes the mouse but a setting does not take effect, run the native test with `--trace-hidpp`. Change one setting and note which one you changed. The trace shows HID++ command and reply headers with their feature, function, and software IDs, plus any receiver error code. Report payloads are omitted. An accepted USB write can still be followed by a HID++ error or no reply.
+
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
 ## Replace the USB descriptor after an update

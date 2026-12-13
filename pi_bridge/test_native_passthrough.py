@@ -1,4 +1,6 @@
 import errno
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 import tempfile
 import threading
@@ -81,7 +83,27 @@ class NativePassthroughTests(unittest.TestCase):
         ):
             self.assertEqual(native.read_out(9, 6), b"report")
         self.assertEqual(wait.call_count, 1)
+        self.assertEqual(wait.call_args.args[0], 0.00005)
         poll.assert_not_called()
+
+    def test_trace_reports_an_accepted_hidpp_write_and_forwarded_reply_without_payloads(self):
+        usb = Mock()
+        payload = bytes.fromhex("11 01 0f 31 53 65 63 72 65 74") + bytes(10)
+        reply = bytes.fromhex("11 01 ff 0f 31 04") + bytes(14)
+        usb.interrupt_in.return_value = reply
+        stop = threading.Event()
+        with (
+            patch.object(native.os, "read", return_value=payload),
+            redirect_stdout(StringIO()) as log,
+        ):
+            native.forward_control(usb, 9, (0x21, 0x09, 0x0211, 2, 20), trace=True)
+            with patch.object(native, "write_exact", side_effect=lambda *_: stop.set()):
+                native.relay_interrupt(usb, ENDPOINTS[2], 10, stop, [0, 0], trace=True)
+            native.hidpp_trace("HID++ reply forwarded", bytes.fromhex("11 01 0c 00") + bytes(16))
+        output = log.getvalue()
+        self.assertIn("HID++ write accepted by receiver: slot 01, feature 0f, function 3, software ID 1.", output)
+        self.assertIn("HID++ reply forwarded: slot 01, feature 0f, function 3, software ID 1, error 04.", output)
+        self.assertEqual(len(output.splitlines()), 2)
 
     def test_interrupt_relay_preserves_payload_and_stops_cleanly(self):
         usb = Mock()

@@ -43,14 +43,16 @@ def supported_control(request_type, request, value, index):
 
 
 def read_out(fd, length):
-    end = time.monotonic() + 0.5
-    while (remaining := end - time.monotonic()) > 0:
+    started = time.monotonic()
+    end = started + 0.5
+    while (now := time.monotonic()) < end:
         try:
             return os.read(fd, length)
         except BlockingIOError:
-            # GadgetFS does not advertise EPOLLIN for a pending SETUP's OUT
-            # data stage, even when the payload has arrived.
-            time.sleep(min(remaining, 0.001))
+            # GadgetFS does not advertise EPOLLIN for pending OUT data. Read
+            # promptly while Windows can still replace the finished SETUP.
+            interval = 0.00005 if now - started < 0.004 else 0.001
+            time.sleep(min(end - now, interval))
     raise TimeoutError("Windows did not finish the USB control OUT transfer.")
 
 
@@ -59,7 +61,23 @@ def setup_details(setup):
     return f"{request_type:02x}/{request:02x}, value {value:04x}, index {index}, {length} bytes"
 
 
-def forward_control(usb, fd, setup):
+def hidpp_trace(label, report):
+    if not report or len(report) != REPORT_LENGTHS.get(report[0]):
+        return
+    # Feature/function and software ID identify replies without logging report
+    # parameters or payloads from the mouse and keyboard endpoints.
+    _, slot, feature, function = report[:4]
+    error = ""
+    if label == "HID++ reply forwarded" and feature in (0x8F, 0xFF):
+        feature, function = report[3:5]
+        error = f", error {report[5]:02x}"
+    elif not function & 0x0F:
+        return  # Unsolicited notification.
+    print(f"{label}: slot {slot:02x}, feature {feature:02x}, "
+          f"function {function >> 4:x}, software ID {function & 0x0f:x}{error}.", flush=True)
+
+
+def forward_control(usb, fd, setup, trace=False):
     request_type, request, value, index, length = setup
     incoming = bool(request_type & 0x80)
     if request_type == 0x01 and request == 0x0B and index < 3 and value == 0 and length == 0:
@@ -113,9 +131,11 @@ def forward_control(usb, fd, setup):
             print(f"Forwarded the physical receiver's HID report descriptor for interface {index}.", flush=True)
     elif not length:
         os.read(fd, 0)
+    elif trace and request_type == 0x21 and request == 0x09 and index == 2:
+        hidpp_trace("HID++ write accepted by receiver", data)
 
 
-def relay_interrupt(usb, endpoint, fd, stop, counts):
+def relay_interrupt(usb, endpoint, fd, stop, counts, trace=False):
     address = endpoint[2]
     packet_size = int.from_bytes(endpoint[4:6], "little")
     try:
@@ -125,13 +145,15 @@ def relay_interrupt(usb, endpoint, fd, stop, counts):
                 counts[0] += 1
                 write_exact(fd, report)
                 counts[1] += 1
+                if trace and address == 0x83:
+                    hidpp_trace("HID++ reply forwarded", report)
     except (OSError, USBError) as error:
         if not stop.is_set():
             print(f"Endpoint {address:02x} stopped: {error}", flush=True)
             stop.set()
 
 
-def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds):
+def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds, trace=False):
     stop = threading.Event()
     ep0 = os.open(gadgetfs / controller, os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
     endpoints = []
@@ -160,7 +182,7 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds):
             setup = SETUP.unpack(data)
             if setup[:2] != (0, 9):  # Other than SET_CONFIGURATION.
                 try:
-                    forward_control(usb, ep0, setup)
+                    forward_control(usb, ep0, setup, trace)
                 except OSError as error:
                     if error.errno not in RECOVERABLE_EP0_ERRORS and not isinstance(error, TimeoutError):
                         raise
@@ -184,7 +206,7 @@ def passthrough(gadgetfs, controller, descriptors, layout, usb, seconds):
                 endpoint = interface["endpoint"]
                 counts = report_counts.setdefault(endpoint[2], [0, 0])
                 thread = threading.Thread(
-                    target=relay_interrupt, args=(usb, endpoint, ep, stop, counts), daemon=True,
+                    target=relay_interrupt, args=(usb, endpoint, ep, stop, counts, trace), daemon=True,
                 )
                 thread.start()
                 threads.append(thread)
@@ -211,6 +233,7 @@ def main():
     parser.add_argument("--gadgetfs", type=Path, default=Path("/run/hwac-gadgetfs"))
     parser.add_argument("--seconds", type=int, choices=range(5, 181), metavar="5-180", default=90)
     parser.add_argument("--connect", action="store_true", help="Claim the receiver and attach it to Windows through GadgetFS")
+    parser.add_argument("--trace-hidpp", action="store_true", help="Log vendor command and reply headers without payloads")
     args = parser.parse_args()
     try:
         device = selected_receiver(args.config)
@@ -238,7 +261,7 @@ def main():
                 print("Physical C547 receiver and its three interface descriptors verified. No interfaces claimed.")
                 return 0
             usb.claim(range(3))
-            passthrough(args.gadgetfs, controllers[0].name, descriptors, layout, usb, args.seconds)
+            passthrough(args.gadgetfs, controllers[0].name, descriptors, layout, usb, args.seconds, args.trace_hidpp)
     except KeyboardInterrupt:
         return 0
     except (OSError, USBError, ValueError, struct.error, subprocess.CalledProcessError) as error:
