@@ -23,6 +23,7 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
     private bool enabled;
     private bool cursorWiggle;
     private ushort duration = 5;
+    private int durationVariation;
     public void Configure(Settings settings)
     {
         settings.Validate();
@@ -31,6 +32,7 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
             StopLocked();
             bindings = settings.Current.Bindings.Where(b => b.Enabled).Select(b => b.Copy()).ToArray();
             duration = (ushort)settings.ClickDurationMs;
+            durationVariation = settings.ClickDurationVariationMs;
             cursorWiggle = settings.CursorWiggle;
             enabled = settings.Enabled;
         }
@@ -82,11 +84,11 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
                 var cancel = new CancellationTokenSource();
                 var pending = CancellationTokenSource.CreateLinkedTokenSource(cancel.Token);
                 repeats[key] = cancel;
-                if (!sink.TrySend(new(op, duration, timestamp, pending.Token, CursorWiggle: cursorWiggle)))
+                if (!sink.TrySend(new(op, SampleClickHold(), timestamp, pending.Token, CursorWiggle: cursorWiggle)))
                 { repeats.Remove(key); pending.Cancel(); pending.Dispose(); cancel.Dispose(); return; }
                 _ = RepeatAsync(key, op, b.MinIntervalMs, b.MaxIntervalMs, cancel, pending);
             }
-            else sink.TrySend(new(op, duration, timestamp, CursorWiggle: cursorWiggle && op != 'F'));
+            else sink.TrySend(new(op, op == 'F' ? duration : SampleClickHold(), timestamp, CursorWiggle: cursorWiggle && op != 'F'));
         }
     }
 
@@ -154,7 +156,7 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
                     if (!enabled || token.IsCancellationRequested || !downKeys.Contains(key)) break;
                     // Only the latest unsent repeat is valid: a slow writer must not replay a burst.
                     pending.Cancel(); pending.Dispose(); pending = CancellationTokenSource.CreateLinkedTokenSource(token);
-                    if (!sink.TrySend(new(op, duration, Stopwatch.GetTimestamp(), pending.Token, CursorWiggle: cursorWiggle))) break;
+                    if (!sink.TrySend(new(op, SampleClickHold(), Stopwatch.GetTimestamp(), pending.Token, CursorWiggle: cursorWiggle))) break;
                 }
             }
         }
@@ -166,6 +168,8 @@ public sealed class BindingEngine(ICommandSink sink, IKeyboardSink? keyboard = n
             cancel.Dispose();
         }
     }
+    private ushort SampleClickHold() => RepeatTiming.SampleClickHold(duration, durationVariation);
+
     private static byte? HoldMask(MouseAction action) => action switch
     { MouseAction.HoldLeft => 1, MouseAction.HoldRight => 2, MouseAction.HoldMiddle => 4, _ => null };
     public void Stop() { lock (gate) StopLocked(); }

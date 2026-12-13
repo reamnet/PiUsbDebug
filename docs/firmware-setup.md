@@ -6,14 +6,14 @@ Use an **ATmega32U4, 5V, 16MHz** Pro Micro and a data-capable USB cable. This fi
 
 ## Firmware versions
 
-Dedicated mouse mode requires **firmware 1.6.0**. The **HWAC USB Input** name is available on 1.5.0 and newer. Cursor wiggle requires 1.4.0 or newer. The checked-in downloads bundle 1.3.0, which supports persistent RX/TX LED settings. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. After uploading, reconnect and confirm the firmware version in the app. Normal uploads preserve the paired EEPROM ID. Keep the sketch and its headers together.
+Dedicated mouse mode arrived in **firmware 1.6.0**. The Boot Mouse interface requires **1.6.1**. The **HWAC USB Input** name is available on 1.5.0 and newer. Cursor wiggle requires 1.4.0 or newer. Persistent RX/TX LED settings require 1.3.0 or newer. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. After uploading, reconnect and confirm the firmware version in the app. Normal uploads preserve the paired EEPROM ID. Keep the sketch and its headers together.
 
 ## Arduino IDE 2 procedure
 
 1. Install Arduino IDE from https://www.arduino.cc/en/software . Keep Windows security protections enabled.
 2. In File → Preferences → Additional Boards Manager URLs, add:
    `https://raw.githubusercontent.com/sparkfun/Arduino_Boards/main/IDE_Board_Manager/package_sparkfun_index.json`
-3. In Boards Manager install **Arduino AVR Boards 1.8.6** and **SparkFun AVR Boards 1.1.13**. In Library Manager install **Mouse 1.0.1 by Arduino**. HID and EEPROM come with the AVR core. Other library versions have not been validated here.
+3. In Boards Manager install **Arduino AVR Boards 1.8.6** and **SparkFun AVR Boards 1.1.13**. HID and EEPROM come with the AVR core.
 4. Open `firmware/HWAutoClick/HWAutoClick.ino`; keep `Protocol.h` in the same sketch folder.
 5. Select Tools → Board → SparkFun AVR Boards → **SparkFun Pro Micro**, then Processor → **ATmega32U4 (5V, 16 MHz)**. Do not choose the 3.3V/8MHz variant.
 6. Plug in only the board you intend to flash. Compare Device Manager → Ports before/after plugging it in and select its COM port. Close HWAutoClick (tray Exit), Serial Monitor, and other serial applications. Verify the board/port again before Upload.
@@ -28,11 +28,11 @@ Windows should list a serial device under Ports and an additional HID-compliant 
 
 ## Dedicated USB mouse mode
 
-1. Open **Board & F24** in the updated app. Use **Firmware setup** to update the Pro Micro, then connect and confirm firmware 1.6.0 or newer.
+1. Open **Board & F24** in the updated app. Use **Firmware setup** to update the Pro Micro, then connect and confirm firmware 1.6.1 or newer.
 2. Select **Use HWAC USB Mouse**. HWAC pauses mappings. Wait for the board to confirm the saved mode.
 3. Unplug and reconnect the board. Windows may assign a new COM port. If needed, refresh devices and connect to the new port. Confirm the active mode, then enable your mappings.
 
-This mode gives the standard three-button wheel mouse and the F24 keyboard separate HID interfaces. HWAC still uses the serial interface for commands. The Arduino core derives its USB serial string from the HID layout, so changing that layout can change the string. Your saved HWAC pairing ID stays in EEPROM.
+This mode gives the three-button Boot Mouse and F24 keyboard separate HID interfaces. Clicks and pull-down use the same unnumbered relative mouse reports. HWAC keeps the board's USB vendor/product IDs and uses its CDC serial interface for commands. Windows can assign a new device instance and COM port for the updated layout. Your saved HWAC pairing ID stays in EEPROM.
 
 Select **Restore board default** or **Use HWAC USB Input** and reconnect to return to the shared HID interface.
 
@@ -44,7 +44,6 @@ These setup commands download the board/core/library from their official sources
 arduino-cli core update-index --additional-urls https://raw.githubusercontent.com/sparkfun/Arduino_Boards/main/IDE_Board_Manager/package_sparkfun_index.json
 arduino-cli core install arduino:avr@1.8.6
 arduino-cli core install SparkFun:avr@1.1.13 --additional-urls https://raw.githubusercontent.com/sparkfun/Arduino_Boards/main/IDE_Board_Manager/package_sparkfun_index.json
-arduino-cli lib install Mouse@1.0.1
 ./scripts/build-firmware.ps1
 ```
 

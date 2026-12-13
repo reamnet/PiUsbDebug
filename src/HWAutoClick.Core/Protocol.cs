@@ -54,6 +54,7 @@ public sealed record DeviceIdentity(string Firmware, uint Id, uint Clicks, uint 
     public bool SupportsCursorWiggle => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 4, 0);
     public bool SupportsUsbName => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 5, 0);
     public bool SupportsUsbMouse => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 6, 0);
+    public bool SupportsBootMouse => System.Version.TryParse(Firmware, out var version) && version >= new System.Version(1, 6, 1);
 }
 public interface IKeyboardSink
 {

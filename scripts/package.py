@@ -14,7 +14,7 @@ p.add_argument('--dotnet', default='dotnet')
 p.add_argument('--avr-tool-bin', type=pathlib.Path)
 p.add_argument('--avr-core', type=pathlib.Path)
 p.add_argument('--variant', type=pathlib.Path)
-p.add_argument('--mouse', type=pathlib.Path)
+p.add_argument('--mouse', type=pathlib.Path, help='Optional Arduino Mouse 1.0.1 reference sources and notices')
 p.add_argument('--programmer', type=pathlib.Path, help='Verified AVRDUDE directory from prepare-programmer.py')
 a = p.parse_args()
 root = pathlib.Path(__file__).resolve().parents[1]
@@ -22,10 +22,10 @@ def run(*args): subprocess.run([str(x) for x in args], cwd=root, check=True)
 run(a.dotnet, 'build', 'HWAutoClick.sln', '-c', 'Release')
 run(a.dotnet, 'run', '--project', 'tests/HWAutoClick.Tests', '-c', 'Release', '--no-build')
 if shutil.which('g++') and sys.platform != 'win32': run('bash', 'scripts/test-firmware.sh')
-paths = [a.avr_tool_bin, a.avr_core, a.variant, a.mouse]
-if any(paths) and not all(paths): p.error('Supply all four AVR paths to include firmware binaries and matching sources')
+paths = [a.avr_tool_bin, a.avr_core, a.variant]
+if any(paths) and not all(paths): p.error('Supply all three AVR paths to include firmware binaries and matching sources')
 if all(paths):
-    run(sys.executable, 'scripts/build-firmware-local.py', '--tool-bin', a.avr_tool_bin, '--core', a.avr_core, '--variant', a.variant, '--mouse', a.mouse)
+    run(sys.executable, 'scripts/build-firmware-local.py', '--tool-bin', a.avr_tool_bin, '--core', a.avr_core, '--variant', a.variant)
 out = root/'artifacts/release/HWAutoClick'
 if out.exists(): shutil.rmtree(out)
 run(a.dotnet, 'publish', 'src/HWAutoClick.Windows', '-c', 'Release', '-r', 'win-x64', '--self-contained', 'true', '-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:PublishTrimmed=false', '-o', out)
@@ -39,19 +39,21 @@ for pdb in out.glob('*.pdb'): pdb.unlink()
 if all(paths):
     for ext in ('hex', 'elf'): shutil.copy2(root/f'artifacts/firmware/HWAutoClick.{ext}', out/f'HWAutoClick.{ext}')
     deps = out/'firmware-dependencies'
-    for name, path in [('ArduinoCore-avr-1.8.6', a.avr_core), ('promicro-variant', a.variant), ('Mouse-1.0.1', a.mouse)]:
+    for name, path in [('ArduinoCore-avr-1.8.6', a.avr_core), ('promicro-variant', a.variant)]:
         shutil.copytree(path, deps/name, ignore=shutil.ignore_patterns('.git'))
+    if a.mouse:
+        shutil.copytree(a.mouse, deps/'Mouse-1.0.1', ignore=shutil.ignore_patterns('.git'))
     shutil.copy2(root/'scripts/build-firmware-local.py', out/'build-firmware-local.py')
     # The script normally locates the repository above scripts/. Keep that directory layout for relinking.
     (out/'scripts').mkdir(exist_ok=True)
     shutil.copy2(root/'scripts/build-firmware-local.py', out/'scripts/build-firmware-local.py')
     (out/'build-firmware-local.py').unlink()
 if a.programmer:
-    if not all(paths): p.error('Programmer packaging requires matching firmware binaries and sources (all four AVR paths)')
+    if not all(paths): p.error('Programmer packaging requires matching firmware binaries and sources (all three AVR paths)')
     for name in ('avrdude.exe', 'avrdude.conf', 'COPYING.avrdude', 'avrdude-8.3-source.tar.gz'):
         if not (a.programmer/name).is_file(): p.error(f'Missing programmer dependency: {name}')
     shutil.copytree(a.programmer, out/'programmer')
-    manifest = {'firmwareVersion': '1.6.0', 'firmwareSha256': hashlib.file_digest((out/'HWAutoClick.hex').open('rb'), 'sha256').hexdigest(),
+    manifest = {'firmwareVersion': '1.6.1', 'firmwareSha256': hashlib.file_digest((out/'HWAutoClick.hex').open('rb'), 'sha256').hexdigest(),
         'toolHashes': {name: hashlib.file_digest((out/'programmer'/name).open('rb'), 'sha256').hexdigest() for name in ('avrdude.exe', 'avrdude.conf')}}
     (out/'programmer/manifest.json').write_text(json.dumps(manifest, indent=2)+'\n')
 # PublishSingleFile may embed runtime notices. Also ship the installed runtime pack's standalone notices.

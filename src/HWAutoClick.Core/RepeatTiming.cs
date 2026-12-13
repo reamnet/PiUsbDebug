@@ -10,6 +10,13 @@ public sealed class SystemRepeatDelay : IRepeatDelay
 }
 public static class RepeatTiming
 {
+    public static bool IsValidClickHold(int durationMs, int variationMs) =>
+        durationMs is >= 1 and <= 1000 && variationMs >= 0 &&
+        variationMs <= Math.Min(durationMs - 1, 1000 - durationMs);
+
+    public static ushort SampleClickHold(int durationMs, int variationMs) =>
+        (ushort)(variationMs == 0 ? durationMs : Random.Shared.Next(durationMs - variationMs, durationMs + variationMs + 1));
+
     public static TimeSpan Interval(int cps, int jitterMs, double sample)
     {
         if (cps is < 1 or > 100 || jitterMs is < 0 or > 100 || sample is < 0 or > 1 || !double.IsFinite(sample))

@@ -132,11 +132,15 @@
                                     <Label Target="{Binding ElementName=DurationBox}" Content="Click duration (ms)"
                                            Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,2,0"/>
                                     <TextBox x:Name="DurationBox" Width="62"/>
+                                    <Label Target="{Binding ElementName=DurationVariationBox}" Content="Hold variation (±ms)"
+                                           Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="8,0,2,0"/>
+                                    <TextBox x:Name="DurationVariationBox" Width="62"
+                                             ToolTip="Vary how long the mouse button stays down on each click. Enter 0 for a fixed hold."/>
                                     <CheckBox x:Name="WiggleBox" Content="Cursor wiggle (firmware 1.4.0+)"
                                               ToolTip="Move one HID count right and back before each hardware click. Apply to save."/>
                                 </WrapPanel>
                                 <TextBlock Style="{StaticResource SupportingText}"
-                                           Text="For held auto-click bindings, set CPS and Random ±ms or edit the linked delay range. The minimum delay must allow the click duration plus 1 ms."/>
+                                           Text="Repeat delays are measured from press to press. The minimum delay must allow the longest click hold plus 1 ms for release."/>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -203,7 +207,7 @@
                                 <TextBlock x:Name="LedStatus" Style="{StaticResource SupportingText}"/>
                                 <WrapPanel Margin="0,8,0,0">
                                     <Button x:Name="UsbMouseButton" Content="Use HWAC USB Mouse" Click="UsbNameClick" IsEnabled="False"
-                                            ToolTip="Give the standard three-button wheel mouse its own HID interface. Requires firmware 1.6.0 or newer."/>
+                                            ToolTip="Use a dedicated mouse interface. Firmware 1.6.1 or newer adds standard Boot Mouse support."/>
                                     <Button x:Name="UsbNameButton" Content="Use HWAC USB Input" Click="UsbNameClick" IsEnabled="False"/>
                                     <Button x:Name="UsbDefaultButton" Content="Restore board default" Click="UsbNameClick" IsEnabled="False"/>
                                 </WrapPanel>

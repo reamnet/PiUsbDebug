@@ -1,5 +1,10 @@
 # Changelog
 
+## HWAC v1.6.1
+
+- **Use HWAC USB Mouse** now gives clicks and pull-down a dedicated, standard three-button Boot Mouse interface. It preserves the Pro Micro's USB vendor and product IDs. Upload firmware 1.6.1 and reconnect the board to use the new layout.
+- Added **Hold variation (±ms)** for timed mouse clicks. The button-down duration can vary independently of the interval between repeated presses. Existing settings keep fixed hold timing until a variation is set.
+
 ## HWAC v1.6.0
 
 - Added **Copy click HID info** to **Input monitor**. Click it with the mouse you want to inspect to copy its Windows HID details to the clipboard. This feature works without a firmware update.

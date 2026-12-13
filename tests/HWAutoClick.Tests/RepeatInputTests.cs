@@ -33,6 +33,21 @@ static class RepeatInputTests
         check(intervals.All(ms => ms >= 46 && ms <= 54) && intervals.Distinct().Count() > 1, "Repeat intervals vary independently within configured bounds");
         check(Enumerable.Range(0, 10).All(i => RepeatTiming.Interval(10, 0, i / 10.0).TotalMilliseconds == 100), "Zero jitter preserves fixed-rate repeat timing");
         Invalid(Config(new KeyBinding { Action = MouseAction.RepeatLeft, Cps = 100, JitterMs = 5 }), "Reject repeat jitter whose shortest interval cannot fit the board press and release gap");
+        var holdTiming = Config(new KeyBinding { Action = MouseAction.RepeatLeft, MinIntervalMs = 61, MaxIntervalMs = 80 });
+        holdTiming.ClickDurationMs = 50;
+        holdTiming.ClickDurationVariationMs = 10;
+        var repeatHold = JsonSerializer.Deserialize<Settings>(JsonSerializer.Serialize(holdTiming, ConfigStore.Options), ConfigStore.Options)!;
+        repeatHold.Validate();
+        check(repeatHold.ClickDurationVariationMs == 10 && JsonSerializer.Deserialize<Settings>("{}", ConfigStore.Options)!.ClickDurationVariationMs == 0,
+            "Hold variation survives a settings round trip and defaults to zero for existing settings");
+        holdTiming.ClickDurationVariationMs = 11;
+        Invalid(holdTiming, "The shortest repeat interval must accommodate the longest possible hold plus a release gap");
+        holdTiming.ClickDurationVariationMs = 50;
+        Invalid(holdTiming, "Hold variation cannot allow a zero-length press");
+        check(!RepeatTiming.IsValidClickHold(999, 2) && RepeatTiming.SampleClickHold(5, 0) == 5,
+            "Hold settings reject durations over the board limit and preserve fixed timing with zero variation");
+        var holds = Enumerable.Range(0, 128).Select(_ => RepeatTiming.SampleClickHold(50, 10)).ToArray();
+        check(holds.All(ms => ms is >= 40 and <= 60) && holds.Distinct().Count() > 1, "Mouse hold sampling varies within the configured bounds");
         Invalid(Config(new KeyBinding { JitterMs = -1 }), "Reject negative repeat jitter");
         Invalid(Config(new KeyBinding { JitterMs = 101 }), "Bound repeat jitter to 100 ms");
         var saved = Config(new KeyBinding { Trigger = 5, Action = MouseAction.RepeatLeft, Cps = 10, JitterMs = 3 }, new KeyBinding { Trigger = 6, Action = MouseAction.RepeatRight, Cps = 12, JitterMs = 4 });
@@ -101,12 +116,17 @@ static class RepeatInputTests
         boundMouse.Process(1, MouseButtonTriggers.VerticalWheel, 240);
         check(sink.Commands.Select(command => command.Op).SequenceEqual(new byte[] { (byte)'C', (byte)'R', (byte)'R' }),
             "Saved left-button and wheel bindings execute one action per press or detent");
-        engine.Configure(Config(new KeyBinding { Trigger = 0x87, Action = MouseAction.RepeatLeft, MinIntervalMs = 97, MaxIntervalMs = 103 }));
+        repeatHold.Current.Bindings[0].Trigger = 0x87;
+        repeatHold.Current.Bindings[0].MinIntervalMs = 97;
+        repeatHold.Current.Bindings[0].MaxIntervalMs = 103;
+        engine.Configure(repeatHold);
         sink.Clear(); engine.Key(0x87, true); engine.Key(0x87, true);
         var first = await clock.Next();
         check(sink.Commands.Count == 1 && first.Interval.TotalMilliseconds is >= 97 and <= 103, "Held F24 starts one immediate click and one randomized wait, ignoring key autorepeat");
         first.Ready.TrySetResult(); var second = await clock.Next();
         check(sink.Commands.Count == 2 && second.Interval.TotalMilliseconds is >= 97 and <= 103, "Repeat click requests a fresh randomized interval after each click");
+        check(sink.Commands.All(command => command.Value is >= 40 and <= 60),
+            "The first and subsequent repeat commands send a sampled button hold to the board");
         check(sink.Commands[0].Cancellation.IsCancellationRequested && !sink.Commands[1].Cancellation.IsCancellationRequested, "Slow serial output retains only the latest unsent repeat request");
         engine.Key(0x87, false); int atRelease = sink.Commands.Count;
         check(second.Cancellation.IsCancellationRequested, "Release immediately cancels the outstanding repeat wait");

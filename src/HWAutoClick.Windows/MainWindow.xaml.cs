@@ -171,6 +171,7 @@ public partial class MainWindow : Window
         StartupBox.IsChecked = settings.StartWithWindows; MinimizedBox.IsChecked = settings.StartMinimized;
         TrayBox.IsChecked = settings.MinimizeToTray; DebugBox.IsChecked = settings.DebugLogging;
         DurationBox.Text = settings.ClickDurationMs.ToString(); DelayBox.Text = settings.StartupDelaySeconds.ToString();
+        DurationVariationBox.Text = settings.ClickDurationVariationMs.ToString();
         WiggleBox.IsChecked = settings.CursorWiggle;
         PullEnabledBox.IsChecked = settings.PullDown.Enabled; PullHotkey.SelectedValue = settings.PullDown.ToggleKey;
         PullSpeed.Text = settings.PullDown.CountsPerSecond.ToString(); PullVariation.Text = settings.PullDown.SpeedVariationPercent.ToString(); PullAngle.Text = settings.PullDown.AngleVariationDegrees.ToString();
@@ -269,8 +270,11 @@ public partial class MainWindow : Window
         { StopOutputs(); Notice.Text = "Finish or correct the binding edit first."; return false; }
         try
         {
-            if (!int.TryParse(DurationBox.Text, out int duration) || !int.TryParse(DelayBox.Text, out int delay)) throw new InvalidDataException("Enter whole numbers for duration and startup delay.");
+            if (!TryReadClickHold(out int duration, out int clickVariation))
+                throw new InvalidDataException("Enter whole numbers for click duration and hold variation within the 1–1000 ms hold range.");
+            if (!int.TryParse(DelayBox.Text, out int delay)) throw new InvalidDataException("Enter a whole number for startup delay.");
             settings.ClickDurationMs = duration; settings.StartupDelaySeconds = delay;
+            settings.ClickDurationVariationMs = clickVariation;
             settings.CursorWiggle = WiggleBox.IsChecked == true;
             settings.Enabled = EnabledBox.IsChecked == true; settings.AutoConnect = AutoBox.IsChecked == true;
             settings.StartWithWindows = StartupBox.IsChecked == true; settings.StartMinimized = MinimizedBox.IsChecked == true;
@@ -337,12 +341,14 @@ public partial class MainWindow : Window
         var usbName = connection.Connected ? connection.UsbName : null;
         bool canChange = usbName is not null && !usbNameChanging && !firmwareProgramming;
         bool supportsMouse = connection.Identity?.SupportsUsbMouse == true;
+        string mouseFirmwareNote = !supportsMouse ? " Dedicated mouse mode requires firmware 1.6.0 or newer."
+            : connection.Identity?.SupportsBootMouse == true ? "" : " Update to firmware 1.6.1 for Boot Mouse support.";
         UsbMouseButton.IsEnabled = canChange && supportsMouse && usbName?.Saved != BoardUsbMode.Mouse;
         UsbNameButton.IsEnabled = canChange && usbName?.Saved != BoardUsbMode.Input;
         UsbDefaultButton.IsEnabled = canChange && usbName?.Saved != BoardUsbMode.Board;
         UsbNameStatus.Text = usbName is not null
             ? usbName.Active == usbName.Saved
-                ? $"Using {BoardUsbName.Label(usbName.Active)}." + (supportsMouse ? "" : " Dedicated mouse mode requires firmware 1.6.0 or newer.")
+                ? $"Using {BoardUsbName.Label(usbName.Active)}." + mouseFirmwareNote
                 : $"Unplug and reconnect the board to use {BoardUsbName.Label(usbName.Saved)}."
             : connection.Connected && connection.Identity?.SupportsUsbName != true
                 ? "USB naming requires firmware 1.5.0 or newer. Dedicated mouse mode requires 1.6.0 or newer."
@@ -371,12 +377,21 @@ public partial class MainWindow : Window
     }
     private void DisconnectClick(object sender, RoutedEventArgs e) => connection.Disconnect();
     private void RefreshClick(object sender, RoutedEventArgs e) => connection.Refresh();
+    private bool TryReadClickHold(out int duration, out int variation)
+    {
+        bool validDuration = int.TryParse(DurationBox.Text, out duration);
+        return int.TryParse(DurationVariationBox.Text, out variation) && validDuration &&
+            RepeatTiming.IsValidClickHold(duration, variation);
+    }
+
     private void Test(char op)
     {
         if (!connection.Connected) { Notice.Text = "Connect a verified firmware board before testing."; return; }
-        if (!int.TryParse(DurationBox.Text, out int duration) || duration is < 1 or > 1000) { Notice.Text = "Click duration must be 1–1000 ms."; return; }
+        if (!TryReadClickHold(out int duration, out int variation))
+        { Notice.Text = "Click duration plus or minus hold variation must stay within 1–1000 ms."; return; }
         bool wiggle = WiggleBox.IsChecked == true;
-        if (connection.TrySend(new((byte)op, (ushort)duration, Stopwatch.GetTimestamp(), CursorWiggle: wiggle)) &&
+        ushort hold = RepeatTiming.SampleClickHold(duration, variation);
+        if (connection.TrySend(new((byte)op, hold, Stopwatch.GetTimestamp(), CursorWiggle: wiggle)) &&
             wiggle && connection.Identity?.SupportsCursorWiggle != true)
             Notice.Text = "Test click sent. Cursor wiggle needs firmware 1.4.0 or newer.";
     }
@@ -445,7 +460,7 @@ public partial class MainWindow : Window
             Notice.Text = "That binding already has a delay range. Edit the minimum and maximum to adjust it.";
             return;
         }
-        if (!int.TryParse(DurationBox.Text, out int duration) || !binding.TryAddRepeatVariance(duration))
+        if (!TryReadClickHold(out int duration, out int variation) || !binding.TryAddRepeatVariance(duration + variation))
         {
             Notice.Text = "Enter a valid click duration and a fixed delay that allows time for the button release.";
             return;

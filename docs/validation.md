@@ -117,8 +117,7 @@ The release includes matching source in `firmware-dependencies`, sketch in `firm
 python3 scripts/build-firmware-local.py \
   --tool-bin /path/to/avr/bin \
   --core firmware-dependencies/ArduinoCore-avr-1.8.6 \
-  --variant firmware-dependencies/promicro-variant \
-  --mouse firmware-dependencies/Mouse-1.0.1
+  --variant firmware-dependencies/promicro-variant
 ```
 
-This rebuilds all linked core/library code and the sketch, permitting changes to those components. Build instructions never flash hardware automatically. Before relying on this application, execute and record [the Windows/hardware acceptance tests](testing.md); these remain unrun.
+This rebuilds all linked core/library code and the sketch, permitting changes to those components. Version 1.6.0 and earlier also require the bundled `--mouse firmware-dependencies/Mouse-1.0.1` argument. Build instructions never flash hardware automatically. Before relying on this application, execute and record [the Windows/hardware acceptance tests](testing.md); these remain unrun.

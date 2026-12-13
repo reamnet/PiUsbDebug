@@ -1,6 +1,7 @@
+#include <algorithm>
 #include <iostream>
 #include <stdexcept>
-#include "fakes/Mouse.h"
+#include "fakes/Arduino.h"
 uint64_t fakeUs = 0;
 #include "../../firmware/HWAutoClick/HWAutoClick.ino"
 int passed = 0;
@@ -13,7 +14,7 @@ void send(uint8_t op, uint16_t value = 0, bool corrupt = false) {
 void advance(uint32_t us) { fakeUs += us; loop(); }
 int main() {
  setup(); check(Mouse.buttons == 0 && boardId == 0 && !armed, "Safe unpaired startup");
- send('?'); check(Serial.output.find("HWAC/1|1.6.0|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
+ send('?'); check(Serial.output.find("HWAC/1|1.6.1|00000000|0|0|0") != std::string::npos && Mouse.events.empty() && HID().reports.empty(), "Identity never clicks or presses keys");
  Serial.input.push_back('C'); loop(); check(Mouse.events.empty(), "Unframed noise never clicks");
  send('N', 2); check(usbProductName.savedMode() == Hwac::UsbMode::Board, "USB mode changes require a paired board");
  send('P', 0x5678); send('Q', 0x1234); check(boardId == 0x12345678 && !armed, "Explicit pairing persists identity without arming");
@@ -65,7 +66,11 @@ int main() {
  check(Mouse.movements.size() == reports, "Disconnected CDC cannot send movement"); Serial.input.clear(); Serial.open = true;
 
  send('X'); advance(1000);
- check(!HID().descriptor.empty() && HID().descriptor[7] == 2, "Keyboard descriptor uses a separate report ID from the mouse");
+ const uint8_t keyboardApplication[] = {0x05, 0x01, 0x09, 0x06, 0xA1, 0x01, 0x85, 0x02};
+ const auto& sharedDescriptor = HID().descriptor;
+ check(sharedDescriptor[10] == 0x85 && sharedDescriptor[11] == 1 &&
+  std::search(sharedDescriptor.begin(), sharedDescriptor.end(), std::begin(keyboardApplication), std::end(keyboardApplication)) != sharedDescriptor.end(),
+  "The shared interface gives the mouse and keyboard distinct report IDs");
  size_t keys = HID().reports.size(); send('F', 5, true);
  check(HID().reports.size() == keys, "Corrupt F24 frame never presses a key");
  send('F', 1001); check(HID().reports.size() == keys && count == 0, "Invalid F24 duration rejected");
@@ -185,14 +190,52 @@ int main() {
   usbControlResponse == std::vector<uint8_t>({30, 3, 'H', 0, 'W', 0, 'A', 0, 'C', 0, ' ', 0, 'U', 0,
    'S', 0, 'B', 0, ' ', 0, 'M', 0, 'o', 0, 'u', 0, 's', 0, 'e', 0}),
   "Mouse mode exposes the HWAC USB Mouse product string");
+ Hwac::MouseOutput dedicatedMouse(mouseBoot.activeMode() == Hwac::UsbMode::Mouse);
+ uint8_t interfaceCount = 2;
+ usbControlResponse.clear();
+ check(dedicatedMouse.interfaceDescriptor(&interfaceCount) == 25 && interfaceCount == 3 &&
+  usbControlResponse[5] == 3 && usbControlResponse[6] == 1 && usbControlResponse[7] == 2 &&
+  usbControlResponse[20] == 0x84 && usbControlResponse[24] == 1,
+  "The dedicated interface advertises a HID Boot Mouse and a 1 ms interrupt IN endpoint");
+ USBSetup reportRequest{0x81, GET_DESCRIPTOR, 0, HID_REPORT_DESCRIPTOR_TYPE, 2, 50};
+ usbControlResponse.clear();
+ check(dedicatedMouse.descriptor(reportRequest) == 50 &&
+  std::find(usbControlResponse.begin(), usbControlResponse.end(), 0x85) == usbControlResponse.end(),
+  "The dedicated mouse report descriptor uses no report ID");
+ USBSetup getProtocol{0xA1, HID_GET_PROTOCOL, 0, 0, 2, 1};
+ USBSetup bootProtocol{0x21, HID_SET_PROTOCOL, 0, 0, 2};
+ usbControlResponse.clear();
+ check(dedicatedMouse.control(getProtocol) && usbControlResponse == std::vector<uint8_t>{1} &&
+  dedicatedMouse.control(bootProtocol), "The mouse starts in report protocol and accepts boot protocol");
+ usbControlResponse.clear();
+ check(dedicatedMouse.control(getProtocol) && usbControlResponse == std::vector<uint8_t>{0},
+  "GET_PROTOCOL returns the active boot protocol");
+ dedicatedMouse.press(Hwac::MouseLeft);
+ dedicatedMouse.move(-2, 5);
+ check(usbReports.size() == 2 && usbReports[0].endpoint == (4 | TRANSFER_RELEASE) &&
+  usbReports[0].data == std::vector<uint8_t>({1, 0, 0}) && usbReports[1].data == std::vector<uint8_t>({1, 254, 5}),
+  "Dedicated mouse sends unnumbered button and movement packets while preserving hold state");
+ USBSetup getReport{0xA1, HID_GET_REPORT, 0, HID_REPORT_TYPE_INPUT, 2, 3};
+ usbControlResponse.clear();
+ check(dedicatedMouse.control(getReport) && usbControlResponse == std::vector<uint8_t>({1, 0, 0}),
+  "A control read returns the current buttons without replaying relative movement");
  keys = HID().reports.size();
- F24Keyboard separateKeyboard(mouseBoot.activeMode() == Hwac::UsbMode::Mouse);
- separateKeyboard.setPressed(true);
- check(HID_::latest != &HID() && HID_::latest->descriptor == HID().descriptor && HID_::latest->f24Down(),
-  "Mouse mode registers and sends F24 on a separate keyboard interface");
- separateKeyboard.setPressed(false);
- check(!HID_::latest->f24Down() && HID().reports.size() == keys && HID_::latest->reports.size() == 2,
-  "Independent keyboard release leaves the mouse interface alone");
+ keyboard.setPressed(true);
+ keyboard.setPressed(false);
+ check(HID().reports.size() == keys + 2 && !HID().f24Down() && usbReports.size() == 2,
+  "F24 press and release never send packets on the dedicated mouse endpoint");
+ bootProtocol.wValueL = 1;
+ dedicatedMouse.release(Hwac::MouseLeft);
+ check(dedicatedMouse.control(bootProtocol) && usbReports.back().data == std::vector<uint8_t>({0, 0, 0}),
+  "The mouse sends a separate release packet and accepts report protocol again");
+ USBSetup idleRequest{0x21, HID_SET_IDLE, 0, 2, 2};
+ check(dedicatedMouse.control(idleRequest), "The mouse accepts the host's HID idle rate");
+ size_t mousePackets = usbReports.size();
+ fakeUs += 7000; dedicatedMouse.serviceIdle();
+ check(usbReports.size() == mousePackets, "An idle report waits for the configured period");
+ fakeUs += 1000; dedicatedMouse.serviceIdle();
+ check(usbReports.size() == mousePackets + 1 && usbReports.back().data == std::vector<uint8_t>({0, 0, 0}),
+  "Idle sends current button state without movement");
  send('N', 0);
  Hwac::UsbProductName restored;
  check(restored.descriptor(productRequest) == 0, "Restore uses the original USB product name after power-up");

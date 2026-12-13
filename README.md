@@ -14,7 +14,7 @@ This board is a separate USB mouse alongside your existing mouse. It uses the bo
 - [Firmware upload guide](docs/firmware-setup.md) · [Troubleshooting](docs/troubleshooting.md)
 - [Build validation and limitations](docs/validation.md) · [Changelog](CHANGELOG.md)
 
-The GitHub release includes firmware **1.6.0** with an optional dedicated mouse interface, cursor wiggle, and the **HWAC USB Input** product name setting. The Windows app can [copy HID details for the mouse you click with](docs/mouse-input.md#copy-the-hid-details-of-the-mouse-you-click-with) without a firmware update. Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. The setup EXE offers an optional desktop shortcut and includes the settings GUI and F24 recording helper.
+The GitHub release includes firmware **1.6.1** with a dedicated Boot Mouse option and an updated Windows app with adjustable click hold variation. The app can also [copy HID details for the mouse you click with](docs/mouse-input.md#copy-the-hid-details-of-the-mouse-you-click-with). Board F24 requires 1.2.0 or newer, and pull-down requires 1.1.0 or newer. The setup EXE offers an optional desktop shortcut and includes the settings GUI and F24 recording helper.
 
 ## First use
 
@@ -34,7 +34,7 @@ See [Hardware acceptance tests](docs/testing.md) before depending on this for da
 ## Controls
 
 - Add independently configured bindings. Choose keys from the dropdown or select a row and Record trigger. F12 is reserved for the emergency shortcut. Normal keyboard input is never blocked; injected key events are accepted when Windows delivers them.
-- Choose left/right/middle click, hold left/right/middle until key-up, release-all, or repeated left/right clicks. Ordinary single clicks send exactly one command. Hold duration is global and runs in firmware. Repeat actions use per-binding minimum/maximum delays in milliseconds (e.g. 80–120 ms), with a shortest interval of click duration + 1 ms; actual timing depends on Windows scheduling and USB.
+- Choose left/right/middle click, hold until key-up, release-all, or repeated left/right clicks. Set **Click duration** and **Hold variation (±ms)** to control how long the board keeps a button down on each timed mouse click. For example, 50 ms with ±10 ms gives 40–60 ms holds. The repeat range is the time from one press to the next. Its minimum must allow the longest hold plus 1 ms for release. Windows scheduling and USB affect the measured timing.
 - Apply saves edits; enabling uses the current editor settings. Profiles are alternative binding sets. Switching profiles disables mappings until explicitly enabled. Import/export transfers the full settings file and all profiles. Import starts disabled.
 - Startup is opt-in under the current user's Windows Run key. A single named entry prevents duplicate startup registrations, and a per-session mutex prevents multiple app instances. The configurable logon delay defaults to 30 seconds; it never delays a key-triggered command. Keep the executable at its installed path, or reapply startup settings after moving it.
 - Settings: `%APPDATA%\HWAutoClick\settings.json`, atomically replaced on save. Invalid settings load disabled defaults and are backed up where possible. Board ID is included in export: explicitly Connect a different board on another PC. No administrator elevation or security-setting changes are performed.
@@ -76,7 +76,7 @@ No software can promise release after every hardware/OS failure. If output is st
 ## Build
 
 - .NET **10 LTS** SDK (pinned in `global.json`), Windows targeting support, and PowerShell for packaging. WPF runtime requires Windows. Cross-compilation works on Linux with `EnableWindowsTargeting` already configured.
-- Arduino IDE 2 or Arduino CLI 1.3.1, Arduino AVR Boards 1.8.6, SparkFun AVR Boards 1.1.13, and Arduino Mouse 1.0.1. See firmware guide.
+- Arduino IDE 2 or Arduino CLI 1.3.1, Arduino AVR Boards 1.8.6, and SparkFun AVR Boards 1.1.13. See firmware guide.
 - C++17 compiler for firmware simulation tests.
 
 ```powershell
@@ -86,7 +86,7 @@ dotnet run --project tests/HWAutoClick.Tests -c Release
 ./scripts/package.ps1
 ```
 
-`package.ps1` builds/tests and publishes an untrimmed, self-contained Windows x64 executable, then copies firmware source, docs, sample settings, and installation scripts into `artifacts/HWAC-win-x64.zip`. Firmware binaries require matching dependency sources in `artifacts/firmware-dependencies`. The tested cross-platform `scripts/package.py` builds and bundles both when given all four AVR paths (see validation report). The executable is unsigned: SmartScreen may show an unknown-publisher warning. No signing identity is supplied or fabricated.
+`package.ps1` builds/tests and publishes an untrimmed, self-contained Windows x64 executable, then copies firmware source, docs, sample settings, and installation scripts into `artifacts/HWAC-win-x64.zip`. The cross-platform `scripts/package.py` builds and bundles the firmware and its corresponding sources when given the AVR toolchain, core, and Pro Micro variant paths. The executable is unsigned: SmartScreen may show an unknown-publisher warning. No signing identity is supplied or fabricated.
 
 On Linux/macOS, run `./scripts/test-firmware.sh` for the actual sketch with simulated Mouse/Serial/EEPROM. An offline AVR build is also available with `scripts/build-firmware-local.py --help`; it requires installed trusted toolchain/core/library paths and uses SparkFun's Pro Micro variant and normal VID/PID. No build script flashes a board automatically.
 

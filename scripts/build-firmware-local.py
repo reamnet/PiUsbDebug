@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline AVR build using an installed compiler, Arduino AVR core, SparkFun variant, and Mouse library.
+"""Offline AVR build using an installed compiler, Arduino AVR core, and SparkFun variant.
 Equivalent hardware target to SparkFun:avr:promicro:cpu=16MHzatmega32U4. Does not flash hardware.
 """
 import argparse
@@ -10,16 +10,16 @@ p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--tool-bin', type=pathlib.Path, required=True)
 p.add_argument('--core', type=pathlib.Path, required=True, help='Arduino AVR hardware root containing cores/arduino')
 p.add_argument('--variant', type=pathlib.Path, required=True, help='SparkFun variants/promicro')
-p.add_argument('--mouse', type=pathlib.Path, required=True, help='Official Arduino Mouse library root')
+p.add_argument('--mouse', type=pathlib.Path, help='Accepted for compatibility with older build commands')
 a = p.parse_args()
 root = pathlib.Path(__file__).resolve().parents[1]
 out = root / 'artifacts/firmware'
 out.mkdir(parents=True, exist_ok=True)
-includes = [a.core/'cores/arduino', a.variant, a.core/'libraries/HID/src', a.core/'libraries/EEPROM/src', a.mouse/'src', root/'firmware/HWAutoClick']
+includes = [a.core/'cores/arduino', a.variant, a.core/'libraries/HID/src', a.core/'libraries/EEPROM/src', root/'firmware/HWAutoClick']
 flags = ['-Os', '-g', '-ffunction-sections', '-fdata-sections', '-flto', '-mmcu=atmega32u4', '-DF_CPU=16000000L', '-DARDUINO=10819', '-DARDUINO_AVR_PROMICRO', '-DARDUINO_ARCH_AVR', '-DUSB_VID=0x1B4F', '-DUSB_PID=0x9206', '-DUSB_MANUFACTURER="SparkFun"', '-DUSB_PRODUCT="SparkFun Pro Micro"']
 flags += [f'-I{x.resolve()}' for x in includes]
 objects = []
-sources = sorted((a.core/'cores/arduino').glob('*')) + [a.core/'libraries/HID/src/HID.cpp', a.mouse/'src/Mouse.cpp', root/'firmware/HWAutoClick/HWAutoClick.ino']
+sources = sorted((a.core/'cores/arduino').glob('*')) + [a.core/'libraries/HID/src/HID.cpp', root/'firmware/HWAutoClick/HWAutoClick.ino']
 for i, source in enumerate(sources):
     ext = source.suffix
     if ext not in ('.c', '.cpp', '.S', '.ino'):

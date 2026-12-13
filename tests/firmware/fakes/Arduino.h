@@ -1,14 +1,12 @@
 #pragma once
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include <deque>
 #include <string>
 #include <vector>
 #include <sstream>
 #define F(x) x
-#define MOUSE_LEFT 1
-#define MOUSE_RIGHT 2
-#define MOUSE_MIDDLE 4
 extern uint64_t fakeUs;
 inline uint32_t micros() { return fakeUs; }
 inline uint32_t millis() { return fakeUs / 1000; }
@@ -16,10 +14,14 @@ struct FakeMouse {
  struct Event { uint8_t buttons; uint32_t time; };
  struct Motion { int8_t x, y, wheel; uint8_t buttons; };
  uint8_t buttons = 0; std::vector<Event> events; std::vector<Motion> movements;
- void move(int8_t x, int8_t y, int8_t wheel) { movements.push_back({x, y, wheel, buttons}); }
- void begin() {}
- void press(uint8_t mask) { uint8_t next = buttons | mask; if (next != buttons) { buttons = next; events.push_back({buttons, micros()}); } }
- void release(uint8_t mask) { uint8_t next = buttons & ~mask; if (next != buttons) { buttons = next; events.push_back({buttons, micros()}); } }
+ void report(const uint8_t* data) {
+   if (buttons != data[0]) {
+     buttons = data[0];
+     events.push_back({buttons, micros()});
+   } else {
+     movements.push_back({(int8_t)data[1], (int8_t)data[2], (int8_t)data[3], buttons});
+   }
+ }
 };
 inline FakeMouse Mouse;
 struct FakeSerial {

@@ -121,6 +121,7 @@ public sealed class Settings
     public bool DebugLogging { get; set; }
     public int StartupDelaySeconds { get; set; } = 30;
     public int ClickDurationMs { get; set; } = 5;
+    public int ClickDurationVariationMs { get; set; }
     public bool CursorWiggle { get; set; }
     public uint? DeviceId { get; set; }
     public string? LastPort { get; set; }
@@ -141,6 +142,8 @@ public sealed class Settings
         foreach (var preset in PullDownPresets) preset.Validate();
         if (Version != 1 || ClickDurationMs is < 1 or > 1000 || StartupDelaySeconds is < 0 or > 600)
             throw new InvalidDataException("Use configuration v1, click duration 1–1000 ms, startup delay 0–600 seconds.");
+        if (!RepeatTiming.IsValidClickHold(ClickDurationMs, ClickDurationVariationMs))
+            throw new InvalidDataException("Click hold plus or minus the variation must stay within 1–1000 ms.");
         if (DeviceId is 0 or uint.MaxValue) throw new InvalidDataException("Invalid paired board ID.");
         if (Profiles is null || Profiles.Count is < 1 or > 32 || ActiveProfile < 0 || ActiveProfile >= Profiles.Count)
             throw new InvalidDataException("Select a valid profile (1–32 profiles allowed).");
@@ -152,8 +155,8 @@ public sealed class Settings
             {
                 if (b is null || !IsSupportedTrigger(b.Trigger) || !Enum.IsDefined(b.Action) || b.Cps is < 1 or > 100 || b.JitterMs is < 0 or > 100 ||
                     !double.IsFinite(b.MinIntervalMs) || !double.IsFinite(b.MaxIntervalMs) || b.MinIntervalMs < 1 || b.MaxIntervalMs > 10000 || b.MinIntervalMs > b.MaxIntervalMs ||
-                    (b.Action is MouseAction.RepeatLeft or MouseAction.RepeatRight && ClickDurationMs + 1 > b.MinIntervalMs))
-                    throw new InvalidDataException("Choose a supported keyboard or mouse trigger. F12 is reserved. Repeat delays must be ordered within 1–10000 ms and allow click duration plus 1 ms.");
+                    (b.Action is MouseAction.RepeatLeft or MouseAction.RepeatRight && ClickDurationMs + ClickDurationVariationMs + 1 > b.MinIntervalMs))
+                    throw new InvalidDataException("Choose a supported keyboard or mouse trigger. F12 is reserved. Repeat delays must be ordered within 1–10000 ms and allow the longest click hold plus 1 ms.");
                 if (b.Enabled && MouseButtonTriggers.IsWheelTrigger(b.Trigger) &&
                     b.Action is MouseAction.HoldLeft or MouseAction.HoldRight or MouseAction.HoldMiddle or MouseAction.RepeatLeft or MouseAction.RepeatRight)
                     throw new InvalidDataException("Use a single-press action for a mouse wheel trigger.");
