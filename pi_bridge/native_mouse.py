@@ -7,6 +7,7 @@ from .bridge import BUTTONS
 MOUSE = 0x00010002
 XY = {0x00010030, 0x00010031}
 BUTTON_PAGE = 0x0009
+LIGHTSPEED_AUXILIARY = 0xFF0000F1
 
 
 @dataclass(frozen=True)
@@ -95,8 +96,15 @@ def mouse_report(descriptor, packet_size):
                 raise ValueError("A mouse HID input report does not fit its interrupt endpoint.")
             lengths[report_id] = end
             if not value & 1:  # Constant fields only affect the length.
-                if not collections or not collections[-1] or not value & 2:
+                if not collections or not collections[-1]:
                     shared.add(report_id)
+                elif not value & 2:
+                    # LIGHTSPEED 1.3 adds an absolute vendor array to the mouse
+                    # application. Stationary reports retain its latest bytes.
+                    if not (len(collections) == 1 and value == 0 and usages == [LIGHTSPEED_AUXILIARY]
+                            and width == 8 and count == 5 and globals_.get(0x14) == 0
+                            and globals_.get(0x24) == 255):
+                        shared.add(report_id)
                 elif value & 4:
                     relative_bits[report_id] = relative_bits.get(report_id, 0) | ((1 << end) - (1 << position))
                     axes.setdefault(report_id, set()).update(usages[:count])

@@ -28,6 +28,14 @@ DESCRIPTOR = bytes.fromhex(
 PHYSICAL = bytes.fromhex("02 02 01 34 78 56 02 ff")
 STILL = bytes.fromhex("02 02 01 00 00 00 00 00")
 
+# Interface 0 descriptor read from the physical Logitech 046d:c547 receiver.
+C547_DESCRIPTOR = bytes.fromhex(
+    "05 01 09 02 a1 01 09 01 a1 00 95 10 75 01 15 00 25 01 05 09 19 01 29 10 81 02 "
+    "95 02 75 10 16 01 80 26 ff 7f 05 01 09 30 09 31 81 06 "
+    "95 01 75 08 15 81 25 7f 09 38 81 06 95 01 05 0c 0a 38 02 81 06 c0 "
+    "06 00 ff 09 f1 75 08 95 05 15 00 26 ff 00 81 00 c0"
+)
+
 
 def vendor_buttons(mask=0, g6=False):
     return HEADER + bytes((mask, 0, 0x10 if g6 else 0)) + bytes(13)
@@ -44,6 +52,19 @@ class NativeMouseTests(unittest.TestCase):
         self.assertFalse(layout.matches(b"\x03" + PHYSICAL[1:]))
         self.assertFalse(layout.matches(PHYSICAL[:-1]))
 
+    def test_c547_uses_unnumbered_mouse_report_with_absolute_vendor_data(self):
+        layout = mouse_report(C547_DESCRIPTOR, 16)
+        self.assertEqual((layout.report_id, layout.length), (0, 13))
+        self.assertEqual(layout.buttons["Left"], 1)
+        self.assertEqual(layout.buttons["Task"], 1 << 7)
+        self.assertTrue(layout.matches(bytes(13)))
+        self.assertFalse(layout.matches(bytes(8)))
+
+    def test_unknown_array_still_rejects_a_shared_mouse_report(self):
+        descriptor = C547_DESCRIPTOR.replace(b"\x09\xf1", b"\x09\xf2")
+        with self.assertRaises(ValueError):
+            mouse_report(descriptor, 16)
+
     def test_unsupported_or_ambiguous_mouse_report_is_rejected(self):
         for descriptor in (DESCRIPTOR[:-1], DESCRIPTOR + b"\xff", DESCRIPTOR.replace(b"\x09\x30", b"\x09\x32")):
             with self.subTest(descriptor=descriptor), self.assertRaises(ValueError):
@@ -58,6 +79,19 @@ class NativeRepeatTests(unittest.TestCase):
         self.rng = Mock()
         self.rng.uniform.side_effect = lambda low, high: (low + high) / 2
         self.repeat = NativeRepeat(mouse_report(DESCRIPTOR, 8), self.state, self.rng)
+
+    def test_c547_repeat_preserves_latest_vendor_bytes_and_live_motion(self):
+        repeat = NativeRepeat(mouse_report(C547_DESCRIPTOR, 16), self.state, self.rng)
+        physical = bytes.fromhex("02 01 01 00 ff ff 01 ff 12 34 56 78 90")
+        self.assertEqual(repeat.mouse_reports(physical, 1), (physical, None))
+        repeat.vendor_report(vendor_buttons(0x02))
+        self.assertEqual(repeat.mouse_reports(None, 2),
+                         (None, bytes.fromhex("03 01 00 00 00 00 00 00 12 34 56 78 90")))
+        moved = bytes.fromhex("02 01 02 00 fe ff 02 00 a1 b2 c3 d4 e5")
+        self.assertEqual(repeat.mouse_reports(moved, 2.01), (b"\x03" + moved[1:], None))
+        repeat.vendor_report(vendor_buttons())
+        self.assertEqual(repeat.mouse_reports(None, 2.02),
+                         (None, bytes.fromhex("02 01 00 00 00 00 00 00 a1 b2 c3 d4 e5")))
 
     def test_vendor_interception_clears_only_g8_and_preserves_replies(self):
         reply = b"\x11\x01\x0c\x01" + bytes(16)
