@@ -18,6 +18,12 @@
     polling = true;
     try {
       const response = await fetch("/api/update", { signal: AbortSignal.timeout(2500) });
+      if (response.status === 404) {
+        clearInterval(refreshTimer);
+        message.textContent = "Software updates are available in the boot service dashboard. Refresh after the service restarts.";
+        install.disabled = check.disabled = true;
+        return;
+      }
       if (!response.ok) throw new Error();
       const data = await response.json();
       if (awaitingRestart && installedVersion && data.installed && installedVersion !== data.installed) {
@@ -74,6 +80,6 @@
     }
   });
 
+  const refreshTimer = setInterval(refresh, 3000);
   refresh();
-  setInterval(refresh, 3000);
 })();
