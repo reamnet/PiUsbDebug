@@ -1,5 +1,9 @@
 # Changelog
 
+## PiUsbDebug v3.0.1
+
+- Change the network dashboard password from the sidebar. The new password takes effect while the mouse bridge keeps running.
+
 ## PiUsbDebug v3.0.0
 
 - Added a dashboard release notice and one-click updates from stable GitHub Releases.

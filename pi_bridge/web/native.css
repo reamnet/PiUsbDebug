@@ -79,6 +79,11 @@ textarea { resize: vertical; font-family: "IBM Plex Mono", ui-monospace, monospa
 .release-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .7rem; }
 .release-panel [hidden] { display: none; }
 .release-panel #release-result:empty { display: none; }
+.account-panel { max-width: 30rem; }
+.account-panel input[type="password"] {
+  display: block; width: 100%; margin-top: .35rem; padding: .55rem .65rem;
+  background: #121823; border: 1px solid var(--line); border-radius: .5rem; color: #edf3fc;
+}
 .mouse-table { overflow-x: auto; margin-bottom: .75rem; }
 .mouse-table table { width: 100%; border-collapse: collapse; text-align: left; }
 .mouse-table th, .mouse-table td { padding: .4rem .55rem; border-bottom: 1px solid var(--line); }

@@ -1,7 +1,6 @@
 """Raspberry Pi mouse bridge. Run with python3 -m pi_bridge.service."""
 
 import argparse
-from base64 import b64encode
 from dataclasses import asdict, fields
 import errno
 import fcntl
@@ -26,6 +25,7 @@ from .bridge import (
     BUTTONS, INPUT_BUTTONS, LOGITECH_BUTTONS, REPORT_SIZE, SCROLL_ACTIONS, WHEEL_DIRECTIONS,
     MouseBridge, Settings, pressed_buttons,
 )
+from .dashboard_auth import DashboardPassword, basic_credentials, render_account
 from .logitech_controls import LogitechControls
 from .receiver_info import usb_receiver_info
 from .timing import MotionTiming
@@ -488,9 +488,12 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
     assets = assets or {}
     json_routes = json_routes or {}
     pages = {"/": (render, update), **(pages or {})}
+    changeable_password = isinstance(password, DashboardPassword)
+    if changeable_password:
+        pages["/account"] = (render_account, password.change)
     if max_form_fields is None:
         max_form_fields = len(fields(Settings)) + len(INPUT_BUTTONS) + len(WHEEL_DIRECTIONS)
-    credentials = b"Basic " + b64encode(f"hwac:{password}".encode()) if password else None
+    fixed_credentials = basic_credentials(password) if password and not changeable_password else None
 
     class Handler(BaseHTTPRequestHandler):
         def setup(self):
@@ -526,9 +529,10 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
             if not valid or (post and self.headers.get("Origin") not in (None, f"http://{host}")):
                 self.send_error(403)
                 return False
+            credentials = password.credentials if changeable_password else fixed_credentials
             if credentials is not None and not secrets.compare_digest(self.headers.get("Authorization", "").encode(), credentials):
                 self.send_response(401)
-                self.send_header("WWW-Authenticate", 'Basic realm="HWAC"')
+                self.send_header("WWW-Authenticate", 'Basic realm="HWAC", charset="UTF-8"')
                 self.send_header("Content-Length", "0")
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()

@@ -23,7 +23,7 @@ def options(values, selected):
                    f'{escape(label)}</option>' for value, label in values)
 
 
-def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=""):
+def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel="", password_link=False):
     s = state.settings
     current = status_payload(state)
     buttons = tuple(layout.buttons)
@@ -66,6 +66,7 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
     {'<a href="/mice">Mouse models</a>' if mouse_menu else ''}
     <a href="#bindings">Bindings</a><a href="#remap">Remapping</a><a href="#motion">Movement</a>
     <a href="#profiles">Profiles</a><a href="#diagnostics">Diagnostics</a>
+    {'<a href="/account">Change password</a>' if password_link else ''}
   </nav>
   <p class="hardware">Raspberry Pi · C547</p>
 </aside>

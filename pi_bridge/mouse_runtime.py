@@ -9,6 +9,7 @@ import subprocess
 import threading
 
 from .bridge import REPORT_SIZE
+from .dashboard_auth import DashboardPassword
 from .gadgetfs_probe import selected_receiver
 from .mouse_menu import MouseMenu, asset
 from .mouse_profiles import G502, MouseLibrary, decode_mapping, identify_mouse
@@ -26,7 +27,9 @@ def custom_gadget(*args):
 
 @contextmanager
 def open_menu(args, menu, state):
-    password = lan_password(args.config.with_name("web-password")) if args.listen != "127.0.0.1" else None
+    password_file = args.config.with_name("web-password")
+    password = DashboardPassword(password_file, lan_password(password_file)) if args.listen != "127.0.0.1" else None
+    menu.password_link = password is not None
     assets = {"/assets/native.css": asset("native.css", "text/css; charset=utf-8"), **menu.assets()}
     with ExitStack() as stack:
         for signum in (signal.SIGINT, signal.SIGTERM):

@@ -12,6 +12,7 @@ import secrets
 import threading
 
 from .bridge import BUTTONS, LOGITECH_BUTTONS, WHEEL_DIRECTIONS
+from .dashboard_auth import DashboardPassword
 from .logitech_controls import BUTTON_BITS, BUTTON_LOCATIONS, decode_buttons
 from .service import State, serve
 
@@ -501,7 +502,7 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
         ("native.css", "text/css; charset=utf-8"), ("native.js", "text/javascript; charset=utf-8"),
     )}
     password_file = filename.with_name("web-password")
-    password = lan_password(password_file) if listen != "127.0.0.1" else None
+    password = DashboardPassword(password_file, lan_password(password_file)) if listen != "127.0.0.1" else None
     validate_layout(state.settings, layout)
     routes = {"/api/status": lambda: status_payload(state), "/api/settings": lambda: asdict(state.settings)}
     extra_options = {}
@@ -514,6 +515,7 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
                render=lambda state, csrf, notice: render_page(
                    state, layout, csrf, notice, mouse_menu=menu is not None,
                    release_panel=menu.release_panel(csrf) if menu is not None else "",
+                   password_link=password is not None,
                ),
                update=lambda state, value: update_repeat_settings(state, value, layout),
                json_routes=routes, **extra_options) as server:

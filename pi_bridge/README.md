@@ -23,6 +23,10 @@ If the installer reports that the USB device controller needs a reboot, run `sud
 
 Visit `http://<pi-ip>:8765` from a device on your network. Sign in as `hwac` and read the generated password on the Pi with `sudo cat /root/.config/hwac-pi/web-password`. The network dashboard uses HTTP. Use it on a trusted network. Run `systemctl status hwac-native.service` to see whether the bridge is ready and `journalctl -u hwac-native.service -n 50 --no-pager` for startup details. Rerun the installer to update an existing installation.
 
+### Change the dashboard password
+
+Sign in as `hwac` and select **Change password** in the sidebar. Enter your current password and the new password twice. The new password takes effect immediately, so sign in again when prompted. The mouse bridge continues running during the change. If you forget the password, the same `sudo cat /root/.config/hwac-pi/web-password` command shows the current one on the Pi.
+
 ### Update from the dashboard
 
 The **Software updates** panel shows the installed version and checks GitHub for a newer stable release. If one is available, select **Install** next to the version. The Pi downloads and checks the release while the mouse bridge is still running. It then releases the USB gadget, applies the update, and restarts through systemd. The dashboard reconnects after the restart.
@@ -308,7 +312,7 @@ From the repository root, run the Pi bridge tests:
 ```bash
 python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough \
   pi_bridge.test_functionfs_passthrough pi_bridge.test_native_repeat pi_bridge.test_mouse_profiles \
-  pi_bridge.test_release_update
+  pi_bridge.test_release_update pi_bridge.test_dashboard_auth
 bash -n pi_bridge/gadget.sh
 ```
 

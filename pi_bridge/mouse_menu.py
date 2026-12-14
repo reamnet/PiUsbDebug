@@ -24,6 +24,7 @@ class MouseMenu:
         self.custom_ready = False
         self.native_ready = False
         self.updater = None
+        self.password_link = False
 
     def web_options(self):
         pages = {"/mice": (self.render, self.update)}
@@ -137,7 +138,8 @@ class MouseMenu:
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Mouse profiles · HWAC</title>
 <link rel="stylesheet" href="/assets/native.css"><script src="/assets/mice.js" defer></script></head>
 <body><aside class="rail"><a class="brand" href="/mice"><span class="mark" aria-hidden="true"></span><strong>HWAC</strong></a>
-<nav aria-label="Mouse settings"><a href="#models">Mouse models</a>{'<a href="#learn">Learn buttons</a>' if render_editor else ''}</nav></aside>
+<nav aria-label="Mouse settings"><a href="#models">Mouse models</a>{'<a href="#learn">Learn buttons</a>' if render_editor else ''}
+{'<a href="/account">Change password</a>' if self.password_link else ''}</nav></aside>
 <main id="models" data-active="{escape(self.library.active)}" data-switching="{int(self.switching)}"
       data-editable="{int(render_editor)}">
 <header class="intro"><div><h1>Mouse models</h1><p id="mouse-status">{escape(state.status)}</p></div>{native_link}</header>
