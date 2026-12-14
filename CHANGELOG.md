@@ -1,5 +1,9 @@
 # Changelog
 
+## PiUsbDebug v3.0.6
+
+- The native Logitech boot service now defaults to high-speed desktop USB with a 125 µs advertised mouse polling interval. Full-speed negotiation and the explicit `--desktop-usb full-speed` override are still available.
+
 ## PiUsbDebug v3.0.5
 
 - Stop polling for software updates when an open dashboard switches to a timed USB test.

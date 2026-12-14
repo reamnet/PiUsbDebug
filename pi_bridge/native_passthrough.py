@@ -380,8 +380,9 @@ def main():
     duration.add_argument("--forever", action="store_true", help="Run FunctionFS without a time limit")
     parser.add_argument("--connect", action="store_true", help="Claim the receiver and attach it to Windows")
     parser.add_argument("--backend", choices=("gadgetfs", "functionfs"), default="gadgetfs")
-    parser.add_argument("--desktop-usb", choices=("full-speed", "high-speed"), default="full-speed",
-                        help="Desktop USB speed limit for native FunctionFS. High-speed enables experimental 125 µs mouse polling")
+    parser.add_argument("--desktop-usb", choices=("full-speed", "high-speed"),
+                        help="Desktop USB speed limit. Defaults to high-speed (125 µs mouse polling) in the "
+                             "boot service and full-speed in manual tests")
     parser.add_argument("--trace-hidpp", action="store_true", help="Log vendor command and reply headers without payloads")
     parser.add_argument("--enable-mappings", action="store_true", help="Enable the FunctionFS native repeat settings page")
     parser.add_argument("--port", type=int, choices=range(1, 65536), metavar="PORT", default=8765,
@@ -393,9 +394,12 @@ def main():
         parser.error("--enable-mappings requires --backend functionfs and --connect")
     if args.forever and (not args.connect or args.backend != "functionfs"):
         parser.error("--forever requires --backend functionfs and --connect")
+    managed = args.forever and args.enable_mappings
+    if args.desktop_usb is None:
+        args.desktop_usb = "high-speed" if managed else "full-speed"
     if args.desktop_usb == "high-speed" and (not args.connect or args.backend != "functionfs"):
         parser.error("--desktop-usb high-speed requires --backend functionfs and --connect")
-    if args.forever and args.enable_mappings:
+    if managed:
         from .mouse_runtime import run_managed
 
         try:

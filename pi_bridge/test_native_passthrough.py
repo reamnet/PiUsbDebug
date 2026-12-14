@@ -25,6 +25,27 @@ def receiver_descriptors():
 
 
 class NativePassthroughTests(unittest.TestCase):
+    def test_boot_relay_defaults_to_high_speed_and_accepts_full_speed_override(self):
+        boot_args = ["native_passthrough", "--backend", "functionfs", "--connect", "--forever", "--enable-mappings"]
+        for flags, speed in (([], "high-speed"), (["--desktop-usb", "full-speed"], "full-speed")):
+            with (
+                self.subTest(speed=speed),
+                patch("sys.argv", boot_args + flags),
+                patch("pi_bridge.mouse_runtime.run_managed", return_value=0) as managed,
+            ):
+                self.assertEqual(native.main(), 0)
+                self.assertEqual(managed.call_args.args[0].desktop_usb, speed)
+
+    def test_timed_relays_keep_the_full_speed_default(self):
+        for flags in (["--enable-mappings", "--backend", "functionfs"], []):
+            with (
+                self.subTest(flags=flags),
+                patch("sys.argv", ["native_passthrough", "--connect", "--seconds", "10", *flags]),
+                patch.object(native, "run_native", return_value=0) as run,
+            ):
+                self.assertEqual(native.main(), 0)
+                self.assertEqual(run.call_args.args[0].desktop_usb, "full-speed")
+
     def test_gadget_configuration_keeps_the_attached_receivers_device_and_endpoint_descriptors(self):
         actual = receiver_descriptors()
         result = native.configuration_blob(actual)

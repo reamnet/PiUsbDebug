@@ -226,9 +226,9 @@ FunctionFS queues each USB control write when the relay reads it rather than pre
 
 #### Compare desktop USB high speed
 
-The native relay defaults to full-speed USB. The experimental `--desktop-usb high-speed` option adds high-speed descriptors with a 125 µs mouse polling interval. Standard full-speed descriptors remain available if the link negotiates full speed. The physical Logitech receiver, HID report layout, and G HUB control forwarding use the existing paths. Faster desktop polling gives Windows more opportunities to read the next report, and the receiver still determines how often new physical reports arrive.
+The native boot service requests high-speed USB with a 125 µs mouse polling interval. Standard full-speed descriptors remain available if the link negotiates full speed. The physical Logitech receiver still determines how often new reports arrive, and G HUB control traffic continues through the same relay. A dashboard update or checkout update takes effect the next time the existing service starts.
 
-On an installed Pi, take a **Diagnostics → Motion trace** baseline first. Then temporarily stop the service and run this three-minute test from SSH:
+On an installed Pi, check the negotiated speed in **Diagnostics → Desktop USB** and capture a **Motion trace**. To compare with full-speed USB, temporarily stop the service and run this three-minute test from SSH.
 
 ```bash
 sudo bash -c '
@@ -236,11 +236,21 @@ sudo bash -c '
   systemctl stop hwac-native.service || exit
   trap "systemctl start hwac-native.service" EXIT
   python3 -m pi_bridge.native_passthrough --backend functionfs --connect --seconds 180 \
-    --enable-mappings --listen 0.0.0.0 --desktop-usb high-speed --config /root/.config/hwac-pi/settings.json
+    --enable-mappings --listen 0.0.0.0 --desktop-usb full-speed --config /root/.config/hwac-pi/settings.json
 '
 ```
 
-When the test ends or you press Ctrl+C, the service starts again with its regular options. During the test, verify **Desktop USB** shows `high-speed` and a **125 µs advertised mouse interval**. Capture another motion trace under the same conditions and compare **Desktop write duration**. Check G HUB and G8 during the same run. Test with stable Pi power so CPU throttling and USB power issues do not skew the comparison.
+When the test ends or you press Ctrl+C, the service starts again with its regular options. During the test, verify **Desktop USB** shows `full-speed` and a **1,000 µs advertised mouse interval**. Capture another motion trace under the same conditions and compare **Desktop write duration**. Check G HUB and G8 at both speeds.
+
+To force full-speed at boot, run `sudo systemctl edit hwac-native.service` and add the following override for the standard install. If your service already has a customized command, keep its arguments and append `--desktop-usb full-speed`.
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/python3 -m pi_bridge.native_passthrough --backend functionfs --connect --forever --enable-mappings --listen 0.0.0.0 --config /root/.config/hwac-pi/settings.json --desktop-usb full-speed
+```
+
+Run `sudo systemctl restart hwac-native.service` to apply the override.
 
 #### Repeat clicks through the native Logitech mouse
 
