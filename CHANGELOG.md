@@ -1,5 +1,9 @@
 # Changelog
 
+## PiUsbDebug v3.0.7
+
+- Added a configurable hold-to-pause button for native Logitech pull-down. The pause button can follow its existing mapping, pass through, or be blocked.
+
 ## PiUsbDebug v3.0.6
 
 - The native Logitech boot service now defaults to high-speed desktop USB with a 125 µs advertised mouse polling interval. Full-speed negotiation and the explicit `--desktop-usb full-speed` override are still available.

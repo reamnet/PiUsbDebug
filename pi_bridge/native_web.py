@@ -2,7 +2,7 @@
 
 from html import escape
 
-from .native_repeat import CLICK_MODES, TRIGGERS, wheel_choices
+from .native_repeat import CLICK_MODES, PULL_PAUSE_INPUT, TRIGGERS, wheel_choices
 
 
 def status_payload(state):
@@ -123,6 +123,11 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
         {number("pull_variation", "Speed variation (%)", 0, 50, "any")}
         {number("pull_angle", "Angle variation (°)", 0, 15, "any")}
       </div>
+      <div class="fields cols-3">
+        {select("pull_pause_button", "Hold to pause pull-down", (("", "None"), *((name, name) for name in controls)))}
+        {select("pull_pause_input", "Pause button input", PULL_PAUSE_INPUT.items())}
+      </div>
+      <p>Pass through and Block take priority over remapping and trigger suppression while pull-down is enabled.</p>
       <details><summary>Pull-down presets</summary>
         <div class="profile-row"><label>Saved presets<select name="motion_selected">
           {options(zip(preset_names, preset_names), "")}</select></label>

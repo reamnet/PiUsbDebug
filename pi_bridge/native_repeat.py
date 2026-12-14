@@ -21,6 +21,7 @@ from .service import State, serve
 TRIGGERS = {name.removeprefix("LOGITECH_"): (bit, position, mask)
             for name, bit, (position, mask) in zip(LOGITECH_BUTTONS, BUTTON_BITS, BUTTON_LOCATIONS)}
 CLICK_MODES = {"repeat": "Repeat while held", "tap": "Once per press", "hold": "Hold until release"}
+PULL_PAUSE_INPUT = {"mapping": "Follow existing mapping", "pass": "Pass through", "block": "Block"}
 TAP_ACTIONS = {f"Click {button}": button for button in BUTTONS}
 WIGGLE_STEP = 0.004
 
@@ -44,10 +45,18 @@ class RepeatSettings:
     pull_speed: int = 30
     pull_variation: float = 15.0
     pull_angle: float = 3.0
+    pull_pause_button: str = ""
+    pull_pause_input: str = "mapping"
     wiggle: bool = False
     profile: str = "Default"
     profiles: dict[str, dict] = field(default_factory=dict)
     motion_presets: dict[str, dict] = field(default_factory=dict)
+
+    @property
+    def pull_pause_override(self):
+        if self.pull_down and self.pull_pause_input != "mapping":
+            return self.pull_pause_button
+        return ""
 
     def snapshot(self):
         values = asdict(self)
@@ -94,6 +103,9 @@ class RepeatSettings:
             raise ValueError("Select valid wheel mappings.")
         if not 1 <= self.pull_speed <= 1000 or not 0 <= self.pull_variation <= 50 or not 0 <= self.pull_angle <= 15:
             raise ValueError("Pull-down needs 1–1,000 counts/s, 0–50% speed variation, and 0–15° angle variation.")
+        if (self.pull_pause_button not in ("", *BUTTONS, *TRIGGERS)
+                or self.pull_pause_input not in tuple(PULL_PAUSE_INPUT)):
+            raise ValueError("Select a supported pull-down pause button and input action.")
         if (not valid_profile_name(self.profile) or not isinstance(self.profiles, dict)
                 or len({self.profile, *self.profiles}) > 12):
             raise ValueError("Use up to 12 profiles with names of 1–40 printable characters.")
@@ -125,10 +137,10 @@ class PullDown:
         self.target_speed = self.target_angle = self.target_at = 0.0
         self.wait_for_release = False
 
-    def sample(self, now, settings, chord):
+    def sample(self, now, settings, chord, *, paused=False):
         if not chord:
             self.wait_for_release = False
-        if not chord or not settings.armed or not settings.pull_down or self.wait_for_release:
+        if not chord or not settings.armed or not settings.pull_down or self.wait_for_release or paused:
             self.last = None
             self.x = self.y = 0.0
             return {}
@@ -180,8 +192,10 @@ class NativeRepeat:
         self.wiggle_phase = 0
         self.wiggle_delta = 0
 
-    def trigger_bit(self, trigger):
-        return TRIGGERS[trigger][0] if trigger in TRIGGERS else self.layout.buttons[trigger]
+    def button_held(self, name):
+        if name in TRIGGERS:
+            return bool(self.vendor_buttons & TRIGGERS[name][0])
+        return bool(self.raw_buttons & self.layout.buttons.get(name, 0))
 
     def record_control(self, description, pressed=""):
         self.state.last_control = description
@@ -209,16 +223,22 @@ class NativeRepeat:
         self.vendor_buttons = buttons
         settings = self.state.settings
         if self.report_protocol and settings.armed and buttons:
+            override = settings.pull_pause_override
             for name, (bit, position, mask) in TRIGGERS.items():
-                suppress = settings.enabled and settings.suppress and settings.trigger == name
-                if buttons & bit and (suppress or name in settings.button_map):
+                if not buttons & bit:
+                    continue
+                if name == override:
+                    suppress = settings.pull_pause_input == "block"
+                else:
+                    suppress = name in settings.button_map or (settings.enabled and settings.suppress
+                                                               and settings.trigger == name)
+                if suppress:
                     report = report[:position] + bytes([report[position] & ~mask]) + report[position + 1:]
         return report
 
     def advance(self, now):
         settings = self.state.settings
-        source = self.vendor_buttons if settings.trigger in TRIGGERS else self.raw_buttons
-        held = bool(source & self.trigger_bit(settings.trigger))
+        held = self.button_held(settings.trigger)
         pressed, self.trigger_held = held and not self.trigger_held, held
         self.wiggle_delta = 0
         previous = self.settings
@@ -286,13 +306,16 @@ class NativeRepeat:
         self.remap_sources = sources
         if not settings.armed:
             return current
+        override = settings.pull_pause_override
         suppress = settings.trigger if settings.enabled and settings.suppress else None
-        if suppress in self.layout.buttons:
+        if suppress != override and suppress in self.layout.buttons:
             current &= ~self.layout.buttons[suppress]
+        if override and settings.pull_pause_input == "block":
+            current &= ~self.layout.buttons.get(override, 0)
         changes = extra = 0
         if settings.button_map:
             for name, action in settings.button_map.items():
-                if name == suppress:
+                if name == suppress or name == override:
                     continue
                 if name in self.layout.buttons:
                     bit = self.layout.buttons[name]
@@ -314,7 +337,8 @@ class NativeRepeat:
 
     def mapped_axes(self, settings, bits, live, now):
         chord = self.layout.buttons.get("Left", 0) | self.layout.buttons.get("Right", 0)
-        motion = self.pull.sample(now, settings, self.raw_buttons & chord == chord)
+        paused = bool(settings.pull_pause_button) and self.button_held(settings.pull_pause_button)
+        motion = self.pull.sample(now, settings, self.raw_buttons & chord == chord, paused=paused)
         if self.wiggle_delta:
             motion["x"] = motion.get("x", 0) + self.wiggle_delta
         if not live:
@@ -401,6 +425,8 @@ def validate_layout(settings, layout):
     outputs = layout.buttons
     if settings.trigger not in TRIGGERS and settings.trigger not in outputs:
         raise ValueError("The receiver does not expose that trigger button.")
+    if settings.pull_pause_button and settings.pull_pause_button not in (*outputs, *TRIGGERS):
+        raise ValueError("The receiver does not expose that pull-down pause button.")
     targets = [settings.output, *(button for button, _, _ in settings.steps()),
                *(TAP_ACTIONS.get(action, action) for action in settings.button_map.values())]
     if any(button != "Ignore" and button not in outputs for button in targets):
@@ -426,6 +452,7 @@ def form_settings(value, layout):
         wheel_map={name: action for name in wheel_choices(layout) if (action := value("wheel_" + name))},
         pull_down=value("pull_down") == "1", pull_speed=int(value("pull_speed", "30")),
         pull_variation=float(value("pull_variation", "15")), pull_angle=float(value("pull_angle", "3")),
+        pull_pause_button=value("pull_pause_button", ""), pull_pause_input=value("pull_pause_input", "mapping"),
         wiggle=value("wiggle") == "1",
     )
 

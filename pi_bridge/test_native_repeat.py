@@ -213,6 +213,49 @@ class NativeRepeatTests(unittest.TestCase):
         self.assertEqual(repeat.mouse_reports(idle, 2.02), (idle, None))
         self.assertEqual(repeat.mouse_reports(None, 3), (None, None))
 
+    def test_physical_pause_button_stops_and_resumes_pull_down_with_original_input(self):
+        self.state.settings = replace(self.state.settings, pull_down=True, pull_speed=1000,
+                                      pull_variation=0, pull_angle=0, pull_pause_button="Side",
+                                      pull_pause_input="pass", button_map={"Side": "Ignore"})
+        repeat = NativeRepeat(mouse_report(C547_DESCRIPTOR, 16), self.state, self.rng)
+        idle = bytes(13)
+        chord = b"\x03" + idle[1:]
+        paused_motion = bytes.fromhex("0b 00 05 00 fe ff 00 00 12 34 56 78 90")
+        pulled = bytes.fromhex("03 00 00 00 08 00 00 00 00 00 00 00 00")
+        repeat.mouse_reports(idle, 1)
+        repeat.mouse_reports(chord, 2)
+        self.assertEqual(repeat.mouse_reports(None, 2.01), (None, pulled))
+        self.assertEqual(repeat.mouse_reports(paused_motion, 2.02), (paused_motion, None))
+        self.assertEqual(repeat.mouse_reports(None, 3), (None, None))
+        self.assertEqual(repeat.mouse_reports(chord, 4), (chord, None))
+        self.assertEqual(repeat.mouse_reports(None, 4.01), (None, pulled))
+
+    def test_physical_pause_button_block_overrides_remap_only_when_pull_down_is_enabled(self):
+        self.state.settings = replace(self.state.settings, pull_down=True, pull_pause_button="Right",
+                                      pull_pause_input="block", button_map={"Right": "Middle"})
+        self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 1), (b"\x02\x00" + PHYSICAL[2:], None))
+        self.state.settings = replace(self.state.settings, pull_down=False)
+        self.assertEqual(self.repeat.mouse_reports(PHYSICAL, 2), (b"\x02\x04" + PHYSICAL[2:], None))
+
+    def test_logitech_pause_input_policy_and_pull_down_resume(self):
+        idle = bytes(13)
+        chord = b"\x03" + idle[1:]
+        pulled = bytes.fromhex("03 00 00 00 08 00 00 00 00 00 00 00 00")
+        for policy, suppress, forwarded in (("mapping", True, 0x04), ("pass", True, 0x06), ("block", False, 0x04)):
+            with self.subTest(policy=policy):
+                self.state.settings = RepeatSettings(pull_down=True, pull_speed=1000, pull_variation=0, pull_angle=0,
+                                                     pull_pause_button="G8", pull_pause_input=policy,
+                                                     suppress=suppress, output="Middle", mode="hold")
+                repeat = NativeRepeat(mouse_report(C547_DESCRIPTOR, 16), self.state, self.rng)
+                repeat.mouse_reports(idle, 1)
+                repeat.mouse_reports(chord, 2)
+                self.assertEqual(repeat.vendor_report(vendor_buttons(0x06)), vendor_buttons(forwarded))
+                self.assertEqual(repeat.mouse_reports(None, 2.01), (None, b"\x07" + idle[1:]))
+                self.assertEqual(repeat.mouse_reports(None, 3), (None, None))
+                self.assertEqual(repeat.vendor_report(vendor_buttons(0x04)), vendor_buttons(0x04))
+                self.assertEqual(repeat.mouse_reports(None, 4), (None, chord))
+                self.assertEqual(repeat.mouse_reports(None, 4.01), (None, pulled))
+
     def test_wiggle_sends_opposite_cursor_deltas_before_click(self):
         self.state.settings = replace(self.state.settings, wiggle=True)
         still = bytes.fromhex("02 00 00 00 00 00 00 00")
@@ -242,6 +285,7 @@ class NativeRepeatTests(unittest.TestCase):
             state = State(filename, RepeatSettings)
             self.assertEqual(state.settings.trigger, "G8")
             self.assertEqual(state.settings.cps, 12)
+            self.assertEqual(state.settings.pull_pause_button, "")
             form = {"operation": "save_motion", "motion_name": "Gentle", "pull_speed": "15",
                     "pull_variation": "5", "pull_angle": "2"}
             update_repeat_settings(state, form.get, self.repeat.layout)
@@ -342,9 +386,13 @@ class NativeRepeatTests(unittest.TestCase):
                     browser.request("GET", "/")
                     response = browser.getresponse()
                     self.assertEqual(response.status, 200)
-                    csrf = re.search(r'name="csrf" value="([^"]+)"', response.read().decode())[1]
+                    page = response.read().decode()
+                    self.assertIn('name="pull_pause_button"', page)
+                    self.assertIn('name="pull_pause_input"', page)
+                    csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
                     settings = {"csrf": csrf, "enabled": "1", "armed": "1", "trigger": "G7", "output": "Right",
-                                "cps": "20", "variation": "10", "hold_min": "30", "hold_max": "50"}
+                                "cps": "20", "variation": "10", "hold_min": "30", "hold_max": "50",
+                                "pull_down": "1", "pull_pause_button": "G9", "pull_pause_input": "block"}
                     headers = {"Content-Type": "application/x-www-form-urlencoded"}
                     browser.request("POST", "/", urlencode(settings), headers)
                     response = browser.getresponse()
@@ -363,6 +411,9 @@ class NativeRepeatTests(unittest.TestCase):
                     browser.close()
             restarted = State(config, RepeatSettings)
             self.assertEqual(restarted.settings, repeat.state.settings)
+            self.assertEqual(restarted.settings.pull_pause_button, "G9")
+            self.assertEqual(restarted.settings.pull_pause_input, "block")
+            self.assertEqual(restarted.settings.profiles["Default"]["pull_pause_input"], "block")
 
     def test_network_dashboard_requires_credentials_and_same_origin(self):
         def start_server(*args, **kwargs):
