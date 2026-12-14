@@ -23,7 +23,7 @@ def options(values, selected):
                    f'{escape(label)}</option>' for value, label in values)
 
 
-def render_page(state, layout, csrf, notice):
+def render_page(state, layout, csrf, notice, *, mouse_menu=False):
     s = state.settings
     current = status_payload(state)
     buttons = tuple(layout.buttons)
@@ -63,6 +63,7 @@ def render_page(state, layout, csrf, notice):
 <aside class="rail">
   <a class="brand" href="#overview"><span class="mark" aria-hidden="true"></span><strong>HWAC</strong></a>
   <nav aria-label="Dashboard">
+    {'<a href="/mice">Mouse models</a>' if mouse_menu else ''}
     <a href="#bindings">Bindings</a><a href="#remap">Remapping</a><a href="#motion">Movement</a>
     <a href="#profiles">Profiles</a><a href="#diagnostics">Diagnostics</a>
   </nav>

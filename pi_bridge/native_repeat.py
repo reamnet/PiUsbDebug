@@ -488,7 +488,7 @@ def lan_password(filename):
 
 
 @contextmanager
-def repeat_settings(filename, port, layout, *, listen="127.0.0.1"):
+def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
     from .native_web import render_page, status_payload
 
     state = State(filename, RepeatSettings)
@@ -503,10 +503,17 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1"):
     password_file = filename.with_name("web-password")
     password = lan_password(password_file) if listen != "127.0.0.1" else None
     validate_layout(state.settings, layout)
+    routes = {"/api/status": lambda: status_payload(state), "/api/settings": lambda: asdict(state.settings)}
+    extra_options = {}
+    if menu is not None:
+        menu.native_ready = True
+        assets.update(menu.assets())
+        routes.update(menu.routes(state))
+        extra_options = menu.web_options()
     with serve(state, port, listen=listen, password=password, assets=assets, max_form_bytes=196608,
-               render=lambda state, csrf, notice: render_page(state, layout, csrf, notice),
+               render=lambda state, csrf, notice: render_page(state, layout, csrf, notice, mouse_menu=menu is not None),
                update=lambda state, value: update_repeat_settings(state, value, layout),
-               json_routes={"/api/status": lambda: status_payload(state), "/api/settings": lambda: asdict(state.settings)}) as server:
+               json_routes=routes, **extra_options) as server:
         web = threading.Thread(target=server.serve_forever, daemon=True)
         web.start()
         if password is None:

@@ -2,7 +2,12 @@
 set -euo pipefail
 
 root=/sys/kernel/config/usb_gadget
-gadget=$root/hwac_mouse
+gadget_name=${HWAC_GADGET:-hwac_mouse}
+case $gadget_name in
+    hwac_mouse|hwac_custom) ;;
+    *) printf 'Unknown HWAC gadget: %s\n' "$gadget_name" >&2; exit 2 ;;
+esac
+gadget=$root/$gadget_name
 function_path=$gadget/functions/hid.usb0
 
 mouse_descriptor() {
@@ -98,6 +103,6 @@ cat "$descriptor_file" > "$function_path/report_desc"
 cmp "$descriptor_file" "$function_path/report_desc"
 ln -s "$function_path" "$gadget/configs/c.1"
 printf '%s\n' "${controllers[0]}" > "$gadget/UDC"
-trap - ERR
 printf 'HWAC USB Mouse bound. HID gadget devices:\n'
 ls -1 /dev/hidg*
+trap - ERR

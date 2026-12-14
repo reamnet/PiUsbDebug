@@ -1,6 +1,6 @@
 # HWAC
 
-PiUsbDebug includes a standalone [Raspberry Pi 4 mouse bridge](pi_bridge/README.md) with Logitech receiver passthrough, a network dashboard, and a boot service. Start with the [one-command Raspberry Pi installer](pi_bridge/README.md#install-the-native-logitech-bridge).
+PiUsbDebug includes a standalone [Raspberry Pi 4 mouse bridge](pi_bridge/README.md) with Logitech receiver passthrough, a network dashboard, and a boot service. Start with the [one-command Raspberry Pi installer](pi_bridge/README.md#install-the-native-logitech-bridge), then use the dashboard to [build and share a custom mouse profile](pi_bridge/README.md#build-and-share-custom-mouse-profiles).
 
 A Windows 10/11 x64 controller for keyboard macros, mouse bindings, and Pro Micro USB output. Use keyboard keys, mouse buttons, or supported Logitech HID input to trigger actions. A persistent USB CDC serial connection carries five-byte commands; the ATmega32U4 sends mouse reports and times button release. One USB cable supplies power, serial communication, and the HID mouse interface. No GPIO, soldering, AutoHotkey, Interception, or custom Windows input driver is used.
 

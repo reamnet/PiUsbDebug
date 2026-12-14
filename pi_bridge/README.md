@@ -23,6 +23,17 @@ If the installer reports that the USB device controller needs a reboot, run `sud
 
 Visit `http://<pi-ip>:8765` from a device on your network. Sign in as `hwac` and read the generated password on the Pi with `sudo cat /root/.config/hwac-pi/web-password`. The network dashboard uses HTTP. Use it on a trusted network. Run `systemctl status hwac-native.service` to see whether the bridge is ready and `journalctl -u hwac-native.service -n 50 --no-pager` for startup details. Rerun the installer to update an existing installation.
 
+### Build and share custom mouse profiles
+
+1. Plug a USB mouse or wireless USB receiver into a Pi host port. Open **Mouse models** in the dashboard. When the default Logitech receiver is disconnected, the service opens the mouse library directly.
+2. Under **Add a custom mouse**, name the model, select its USB mouse input, and choose **Create profile**. Select that profile in the dropdown and choose **Activate**. The service reconnects to Windows and remembers the selection across restarts.
+3. Under **Learn buttons**, press one button at a time on the selected mouse. The reported input code highlights in the table. Give the button a name and choose an action. A reported button can also be used as the held-repeat trigger. Check **Scroll mappings**, **Repeat**, and **Pull-down** for the remaining mapping controls, then choose **Save mouse mappings**.
+4. Select a custom model and choose **Export selected** to share its JSON. The other Pi can use **Import profile**, then choose the matching local USB mouse and **Activate**. Import adds the profile to the library without switching the active mouse.
+
+The built-in **Logitech G502 X LIGHTSPEED · native** selection uses FunctionFS and the original G6–G9 mappings. Its saved G8 settings remain in `settings.native-repeat.json`. Select it again to restore that connection and its dashboard. Custom profiles use the generic USB bridge and are saved separately in `settings.mouse-library.json`. They can use the standard mouse button and wheel events Linux receives on the selected interface. Manufacturer-specific buttons may require a dedicated decoder. If a button generates no Linux event, it cannot be learned through this screen.
+
+For community profiles, export from the dashboard and share the JSON with the hardware name. The version 1 `hwac-mouse-profile` format contains a display name, a USB vendor/product/interface ID, labels keyed by Linux button code, and mappings. Each user chooses their local receiver in the dashboard. Exports omit local device paths and dashboard credentials.
+
 ### Hardware compatibility
 
 The bridge needs USB host mode for the physical receiver and an independent USB peripheral port for the desktop. Linux must expose a USB device controller with ConfigFS and FunctionFS support.
@@ -286,4 +297,4 @@ For an update that changes only the Python bridge, stop it with Ctrl+C and run `
 
 ## Validation
 
-From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough pi_bridge.test_functionfs_passthrough pi_bridge.test_native_repeat` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, and simulated GadgetFS and FunctionFS report forwarding. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
+From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough pi_bridge.test_functionfs_passthrough pi_bridge.test_native_repeat pi_bridge.test_mouse_profiles` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, profile portability, and simulated GadgetFS and FunctionFS report forwarding. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.

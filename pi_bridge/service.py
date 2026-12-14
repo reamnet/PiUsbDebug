@@ -45,10 +45,23 @@ def receivers():
     return list(unique.values())
 
 
+def write_settings_file(filename, data):
+    filename.parent.mkdir(parents=True, exist_ok=True)
+    tmp = tempfile.NamedTemporaryFile(mode="w", dir=filename.parent, delete=False)
+    pending = Path(tmp.name)
+    try:
+        with tmp:
+            json.dump(data, tmp, indent=2)
+            tmp.write("\n")
+        pending.replace(filename)
+    finally:
+        pending.unlink(missing_ok=True)
+
+
 class State:
-    def __init__(self, filename, settings_type=Settings):
+    def __init__(self, filename=None, settings_type=Settings):
         self.filename = filename
-        self.settings = (settings_type(**json.loads(filename.read_text())) if filename.exists()
+        self.settings = (settings_type(**json.loads(filename.read_text())) if filename is not None and filename.exists()
                          else settings_type()).validate()
         self.status = "Starting bridge"
         self.timing = ()
@@ -61,16 +74,7 @@ class State:
     def save(self, settings):
         settings.validate()
         with self.lock:
-            self.filename.parent.mkdir(parents=True, exist_ok=True)
-            tmp = tempfile.NamedTemporaryFile(mode="w", dir=self.filename.parent, delete=False)
-            pending = Path(tmp.name)
-            try:
-                with tmp:
-                    json.dump(asdict(settings), tmp, indent=2)
-                    tmp.write("\n")
-                pending.replace(self.filename)
-            finally:
-                pending.unlink(missing_ok=True)
+            write_settings_file(self.filename, asdict(settings))
             self.settings = settings
 
 
@@ -192,7 +196,7 @@ def usb_report(packet, report_size):
     return packet
 
 
-def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE):
+def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE, *, check_receiver=None):
     bridge = MouseBridge(state.settings, Random())
     gadget = None
     reader = None
@@ -231,6 +235,8 @@ def run_bridge(state, hid_path, udc_state, stop, evdev, report_size=REPORT_SIZE)
             if reader is None and settings.receiver and now >= retry_receiver:
                 retry_receiver = now + 0.5
                 try:
+                    if check_receiver is not None:
+                        check_receiver(settings.receiver)
                     reader = Receiver(settings.receiver, evdev)
                     reader.configure_logitech(settings.logitech_g502)
                     bridge.resync(reader.combined_buttons)
@@ -475,12 +481,15 @@ def update_settings(state, value):
 
 
 def serve(state, port, *, render=render_page, update=update_settings, listen="127.0.0.1",
-          password=None, assets=None, json_routes=None, max_form_bytes=4096):
+          password=None, assets=None, json_routes=None, pages=None, max_form_bytes=4096, max_form_fields=None):
     if listen != "127.0.0.1" and not password:
         raise ValueError("A web password is required for network access.")
     csrf = secrets.token_urlsafe(32)
     assets = assets or {}
     json_routes = json_routes or {}
+    pages = {"/": (render, update), **(pages or {})}
+    if max_form_fields is None:
+        max_form_fields = len(fields(Settings)) + len(INPUT_BUTTONS) + len(WHEEL_DIRECTIONS)
     credentials = b"Basic " + b64encode(f"hwac:{password}".encode()) if password else None
 
     class Handler(BaseHTTPRequestHandler):
@@ -489,7 +498,7 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
             super().setup()
 
         def log_request(self, code="-", size="-"):
-            if self.path != "/api/status" or code != 200:
+            if self.path not in ("/api/status", "/api/mouse-input") or code != 200:
                 super().log_request(code, size)
 
         def send_content(self, code, content_type, body):
@@ -502,8 +511,8 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
             self.end_headers()
             self.wfile.write(body)
 
-        def respond(self, code, notice=""):
-            self.send_content(code, "text/html; charset=utf-8", render(state, csrf, notice).encode())
+        def respond(self, code, page, notice=""):
+            self.send_content(code, "text/html; charset=utf-8", page(state, csrf, notice).encode())
 
         def allowed(self, *, post=False):
             host = self.headers.get("Host", "")
@@ -529,42 +538,49 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
         def do_GET(self):
             if not self.allowed():
                 return
-            elif self.path not in ("/", "/?saved=1"):
-                if self.path in assets:
-                    self.send_content(200, *assets[self.path])
-                elif self.path in json_routes:
-                    self.send_content(200, "application/json", json.dumps(json_routes[self.path]()).encode())
-                else:
-                    self.send_error(404)
+            path, _, query = self.path.partition("?")
+            if path in pages and query in ("", "saved=1"):
+                self.respond(200, pages[path][0], "Settings saved." if query else "")
+            elif self.path in assets:
+                self.send_content(200, *assets[self.path])
+            elif self.path in json_routes:
+                self.send_content(200, "application/json", json.dumps(json_routes[self.path]()).encode())
             else:
-                self.respond(200, "Settings saved." if self.path != "/" else "")
+                self.send_error(404)
 
         def do_POST(self):
             if not self.allowed(post=True):
                 return
-            if self.path != "/":
+            if self.path not in pages:
                 self.send_error(404)
                 return
+            page, handle = pages[self.path]
             try:
                 length = int(self.headers.get("Content-Length", "0"))
                 if not 0 < length <= max_form_bytes:
                     raise ValueError("Invalid configuration request.")
                 data = parse_qs(self.rfile.read(length).decode(), keep_blank_values=True,
-                                max_num_fields=len(fields(Settings)) + len(INPUT_BUTTONS) + len(WHEEL_DIRECTIONS))
+                                max_num_fields=max_form_fields)
                 def value(name, default=""):
                     return data.get(name, [default])[0]
                 if not secrets.compare_digest(value("csrf"), csrf):
                     self.send_error(403)
                     return
-                update(state, value)
+                after_reply = handle(state, value)
             except ValueError as error:
-                self.respond(400, str(error) or "Settings rejected.")
+                self.respond(400, page, str(error) or "Settings rejected.")
                 return
             except OSError:
-                self.respond(500, "Could not save settings to the Pi.")
+                self.respond(500, page, "Could not save settings to the Pi.")
+                return
+            if after_reply is not None:
+                try:
+                    self.respond(200, page, "Mouse selected. The bridge is reconnecting.")
+                finally:
+                    after_reply()
                 return
             self.send_response(303)
-            self.send_header("Location", "/?saved=1")
+            self.send_header("Location", f"{self.path}?saved=1")
             self.end_headers()
 
     if ":" in listen:

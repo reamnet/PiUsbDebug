@@ -55,7 +55,7 @@ elif [[ $controller_ready == false ]]; then
 fi
 
 missing_packages=()
-for package in ca-certificates git python3 libusb-1.0-0 kmod mount util-linux; do
+for package in ca-certificates git python3 python3-evdev libusb-1.0-0 kmod mount util-linux; do
     if [[ $(dpkg-query -W -f='${db:Status-Status}' "$package" 2>/dev/null) != installed ]]; then
         missing_packages+=("$package")
     fi
@@ -84,7 +84,7 @@ else
 fi
 
 if ! systemctl is-active --quiet "$unit"; then
-    for gadget in hwac_mouse hwac_native; do
+    for gadget in hwac_mouse hwac_native hwac_custom; do
         udc=/sys/kernel/config/usb_gadget/$gadget/UDC
         if [[ -r $udc && -n $(<"$udc") ]]; then
             fail 'Stop the manual PiUsbDebug relay and release its USB gadget before running the installer.'

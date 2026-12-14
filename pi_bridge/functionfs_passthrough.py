@@ -132,7 +132,7 @@ def run_functionfs(ep0, endpoints, layout, usb, seconds, trace, stop, threads, r
         raise ValueError("Windows never enabled the FunctionFS receiver interfaces.")
 
 
-def passthrough_functionfs(controller, descriptors, layout, usb, seconds, trace, repeat=None):
+def passthrough_functionfs(controller, descriptors, layout, usb, seconds, trace, repeat=None, *, shutdown=None):
     # Zero string indices are valid. Most physical C547 receivers have a name.
     string_indices = any(descriptors[14:17]) or descriptors[24]
     body = descriptors[27:]
@@ -152,7 +152,7 @@ def passthrough_functionfs(controller, descriptors, layout, usb, seconds, trace,
     blob, string_blob = function_descriptors(descriptors, get_string, language)
     root = Path("/sys/kernel/config/usb_gadget") / GADGET_NAME
     stop = threading.Event()
-    shutdown = threading.Event()
+    shutdown = shutdown if shutdown is not None else threading.Event()
     threads = []
     report_counts = {}
 

@@ -379,6 +379,18 @@ def main():
         parser.error("--enable-mappings requires --backend functionfs and --connect")
     if args.forever and (not args.connect or args.backend != "functionfs"):
         parser.error("--forever requires --backend functionfs and --connect")
+    if args.forever and args.enable_mappings:
+        from .mouse_runtime import run_managed
+
+        try:
+            return run_managed(args, run_native)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            print(f"Mouse bridge stopped: {error}", flush=True)
+            return 1
+    return run_native(args)
+
+
+def run_native(args, *, menu=None):
     try:
         device = selected_receiver(args.config, discover=True)
         descriptors = (device / "descriptors").read_bytes()
@@ -422,11 +434,11 @@ def main():
                     print(f"Native mouse report {mouse.report_id}, {mouse.length} bytes, "
                           f"buttons {', '.join(mouse.buttons)}.", flush=True)
                     mapping = repeat_settings(args.config.with_suffix(".native-repeat.json"), args.port, mouse,
-                                              listen=args.listen)
+                                              listen=args.listen, menu=menu)
                 with mapping as repeat:
                     seconds = None if args.forever else args.seconds
                     passthrough_functionfs(controllers[0].name, descriptors, layout, usb, seconds,
-                                           args.trace_hidpp, repeat)
+                                           args.trace_hidpp, repeat, shutdown=menu.stop if menu else None)
             else:
                 passthrough(args.gadgetfs, controllers[0].name, descriptors, layout, usb, args.seconds, args.trace_hidpp)
     except KeyboardInterrupt:
