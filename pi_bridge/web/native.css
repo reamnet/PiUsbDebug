@@ -19,6 +19,7 @@ button, .button {
   background: #222b39; color: inherit; text-decoration: none; white-space: nowrap; cursor: pointer;
 }
 button:hover, .button:hover { background: #2c384a; }
+button[hidden] { display: none; }
 button:disabled { opacity: .5; cursor: default; }
 .primary { background: var(--accent); border-color: var(--accent); color: #102320; font-weight: 750; }
 .primary:hover { background: #a3f2db; }
@@ -92,6 +93,10 @@ textarea { resize: vertical; font-family: "IBM Plex Mono", ui-monospace, monospa
 .mouse-table input, .mouse-table select { margin-top: 0; }
 .mouse-table .learned-row { color: var(--accent); background: #122921; }
 .mouse-table caption { padding-bottom: .45rem; text-align: left; color: var(--muted); }
+.history-bar { display: block; width: var(--share); height: .3rem; margin-top: .3rem; border-radius: .3rem; }
+.history-bar.receiver { background: var(--accent); }
+.history-bar.desktop { background: #ffcc8d; }
+#mouse-lifetime .metrics { margin-top: .75rem; }
 .profile-row { align-items: end; margin-bottom: .6rem; }
 .profile-row label { width: min(17rem, 100%); }
 .import { position: relative; overflow: hidden; font-size: 1rem; }

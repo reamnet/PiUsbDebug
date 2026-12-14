@@ -2,6 +2,7 @@
 
 from html import escape
 
+from .motion_debug import CAPTURE_LENGTHS, MAX_DELAY_SECONDS
 from .native_repeat import CLICK_MODES, PULL_PAUSE_INPUT, TRIGGERS, wheel_choices
 
 
@@ -170,11 +171,17 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
     <p id="desktop-usb"></p>
     <ul class="timings" id="timings"></ul>
     <details id="motion-trace"><summary>Motion trace and input graphs</summary>
-      <form id="motion-form" action="/diagnostics/motion" method="post" class="checks">
+      <form id="motion-form" action="/diagnostics/motion" method="post" class="profile-row">
         <input type="hidden" name="csrf" value="{csrf}">
-        <button id="motion-start" type="submit">Capture 10 seconds</button>
+        <label>Capture window<select name="capture_seconds">
+          {options(((str(seconds), f'{seconds} seconds') for seconds in CAPTURE_LENGTHS), str(CAPTURE_LENGTHS[0]))}
+        </select></label>
+        <label>Start delay (seconds)<input type="number" name="capture_delay" min="0" max="{MAX_DELAY_SECONDS}" value="0" required></label>
+        <button id="motion-start" type="submit" name="capture_action" value="timed">Start capture</button>
+        <button id="motion-rolling" type="submit" name="capture_action" value="rolling">Start rolling</button>
+        <button id="motion-stop" type="submit" name="capture_action" value="stop" formnovalidate hidden>Stop</button>
       </form>
-      <p>Move the mouse steadily, then reproduce the jump if it happens. Motion gaps over 100 ms are excluded from the timing summary.</p>
+      <p>Timed capture ends automatically. Rolling capture keeps the selected window and makes it available when you stop.</p>
       <p id="motion-progress" role="status"></p><ul id="motion-lines" class="timings"></ul>
       <div id="motion-graph-tools" hidden>
         <button type="button" id="motion-graph-load">Show graphs</button>
@@ -196,6 +203,25 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
         <tbody id="motion-rows"></tbody>
       </table></div>
       <ul id="motion-controls" class="timings" aria-label="Logitech button events"></ul>
+    </details>
+    <details id="mouse-lifetime"><summary>Lifetime mouse totals</summary>
+      <p>Save receiver reports, desktop writes, and queue waits across reboots. The daily graph keeps the latest 30 days with activity.</p>
+      <form id="mouse-lifetime-form" action="/diagnostics/history" method="post" class="checks">
+        <input type="hidden" name="csrf" value="{csrf}">
+        <button id="mouse-lifetime-toggle" name="history_action" value="enable" disabled>Enable lifetime logging</button>
+        <button type="button" id="mouse-lifetime-download" disabled>Download lifetime totals (JSON)</button>
+      </form>
+      <p id="mouse-lifetime-status" role="status"></p>
+      <dl class="metrics">
+        <div><dt>Total receiver reports</dt><dd id="history-received">—</dd></div>
+        <div><dt>Total desktop writes</dt><dd id="history-written">—</dd></div>
+        <div><dt>Total queue waits</dt><dd id="history-waits">—</dd></div>
+      </dl>
+      <div class="mouse-table" id="mouse-lifetime-days" hidden><table>
+        <caption>Daily mouse traffic · UTC</caption>
+        <thead><tr><th>Date</th><th>Receiver reports</th><th>Desktop writes</th><th>Queue waits</th></tr></thead>
+        <tbody id="mouse-lifetime-rows"></tbody>
+      </table></div>
     </details>
     <details><summary>Recent input</summary><ol id="input-history" class="timings"></ol></details>
     <p class="checks"><button type="button" id="diagnostic-report" disabled>Download diagnostics</button></p>

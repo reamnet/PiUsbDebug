@@ -249,7 +249,7 @@ def relay_mapped_mouse(usb, endpoint, fd, stop, counts, repeat):
             receiver_packet, report_protocol = packet, repeat.report_protocol
             now = time.monotonic()
             capture = debug.active if debug is not None else None
-            capturing = capture is not None and now < capture.end
+            capturing = capture is not None and capture.start <= now < capture.end
             packet, generated = repeat.mouse_reports(packet, now)
             if packet is not None:
                 submitted_at = time.monotonic()

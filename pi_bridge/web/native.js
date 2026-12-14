@@ -23,10 +23,17 @@ function desktopUsbStatus(link) {
 
 function motionSummary(motion) {
   const trace = motion.result;
-  byId("motion-start").disabled = startingMotion || motion.remaining > 0 || motion.processing;
+  const recording = Boolean(motion.starts_in || motion.remaining || motion.rolling);
+  byId("motion-start").disabled = byId("motion-rolling").disabled = startingMotion || recording || motion.processing;
+  byId("motion-stop").hidden = !recording;
+  byId("motion-stop").disabled = startingMotion;
   if (!startingMotion) {
-    byId("motion-progress").textContent = motion.remaining ? `Capturing · ${motion.remaining}s remaining`
-      : motion.processing ? "Summarizing capture…" : trace ? "Capture complete" : "";
+    let message = trace ? "Capture complete" : "";
+    if (motion.processing) message = "Summarizing capture…";
+    if (motion.rolling) message = `Rolling capture · last ${motion.rolling}s`;
+    if (motion.remaining) message = `Capturing · ${motion.remaining}s remaining`;
+    if (motion.starts_in) message = `Capture starts in ${motion.starts_in}s`;
+    byId("motion-progress").textContent = message;
   }
   motionGraphs.setCapture(trace?.id);
   list("motion-lines", trace?.lines || []);
@@ -83,41 +90,122 @@ setInterval(refresh, 1000);
 
 byId("motion-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (startingMotion || byId("motion-start").disabled) return;
+  if (startingMotion) return;
   startingMotion = true;
-  byId("motion-start").disabled = true;
-  byId("motion-progress").textContent = "Starting capture…";
+  const action = event.submitter?.value || "timed";
+  byId("motion-start").disabled = byId("motion-rolling").disabled = byId("motion-stop").disabled = true;
+  byId("motion-progress").textContent = action === "stop" ? "Stopping capture…" : "Starting capture…";
   const form = event.currentTarget;
+  const body = new URLSearchParams(new FormData(form));
+  body.set("capture_action", action);
   try {
-    const response = await fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form)),
+    const response = await fetch(form.action, { method: "POST", body,
       signal: AbortSignal.timeout(3000) });
     if (!response.ok) throw new Error("Capture unavailable");
   } catch {
-    byId("motion-progress").textContent = "Could not start the capture. Refresh the dashboard and try again.";
+    byId("motion-progress").textContent = "Could not change the capture. Refresh the dashboard and try again.";
   } finally {
     startingMotion = false;
-    byId("motion-start").disabled = false;
     refresh();
   }
+});
+
+const lifetime = byId("mouse-lifetime");
+const historyButton = byId("mouse-lifetime-toggle");
+const historyStatus = byId("mouse-lifetime-status");
+let historyBusy = false;
+let latestHistory = null;
+
+async function refreshHistory() {
+  if (historyBusy) return;
+  historyBusy = true;
+  try {
+    const response = await fetch("/api/mouse-history", { signal: AbortSignal.timeout(3000) });
+    if (!response.ok) throw new Error("Lifetime log unavailable");
+    latestHistory = await response.json();
+    const { enabled, totals, days, error } = latestHistory;
+    historyButton.value = enabled ? "disable" : "enable";
+    historyButton.textContent = enabled ? "Pause lifetime logging" : "Enable lifetime logging";
+    historyButton.disabled = false;
+    historyStatus.textContent = error || (enabled ? "Logging report totals" : "Lifetime logging is paused");
+    byId("history-received").textContent = totals.receiver_reports.toLocaleString();
+    byId("history-written").textContent = totals.desktop_reports.toLocaleString();
+    byId("history-waits").textContent = totals.queue_waits.toLocaleString();
+    byId("mouse-lifetime-download").disabled = false;
+    const rows = Object.entries(days).reverse();
+    const peak = Math.max(1, ...rows.flatMap(([, row]) => [row.receiver_reports, row.desktop_reports]));
+    byId("mouse-lifetime-days").hidden = rows.length === 0;
+    byId("mouse-lifetime-rows").replaceChildren(...rows.map(([day, row]) => {
+      const entry = document.createElement("tr");
+      const heading = document.createElement("th");
+      heading.scope = "row";
+      heading.textContent = day;
+      entry.append(heading);
+      for (const [value, kind] of [[row.receiver_reports, "receiver"], [row.desktop_reports, "desktop"], [row.queue_waits, ""]]) {
+        const cell = document.createElement("td");
+        cell.textContent = value.toLocaleString();
+        if (kind) {
+          const bar = document.createElement("span");
+          bar.className = `history-bar ${kind}`;
+          bar.style.setProperty("--share", `${value / peak * 100}%`);
+          cell.append(bar);
+        }
+        entry.append(cell);
+      }
+      return entry;
+    }));
+  } catch {
+    historyStatus.textContent = "Could not read lifetime totals. Try reopening this section.";
+  } finally {
+    historyBusy = false;
+  }
+}
+
+lifetime.addEventListener("toggle", () => { if (lifetime.open) refreshHistory(); });
+setInterval(() => { if (lifetime.open && !document.hidden) refreshHistory(); }, 60_000);
+byId("mouse-lifetime-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (historyBusy) return;
+  historyBusy = historyButton.disabled = true;
+  const form = event.currentTarget;
+  const body = new URLSearchParams(new FormData(form));
+  body.set("history_action", historyButton.value);
+  try {
+    await fetch(form.action, { method: "POST", body, signal: AbortSignal.timeout(4000) });
+  } catch {
+    historyStatus.textContent = "Could not update lifetime logging.";
+  } finally {
+    historyBusy = false;
+    historyButton.disabled = false;
+    refreshHistory();
+  }
+});
+
+function downloadFile(content, type, filename) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+byId("mouse-lifetime-download").addEventListener("click", () => {
+  if (latestHistory) downloadFile(JSON.stringify(latestHistory), "application/json", "hwac-mouse-lifetime.json");
 });
 
 byId("diagnostic-report").addEventListener("click", () => {
   if (!latestStatus) return;
   const { connection, received, written, queue_waits, timings, inputs, motion, desktop_usb } = latestStatus;
   const trace = motion?.result;
-  const movement = trace ? ["", "10-second motion trace", ...trace.lines,
+  const movement = trace ? ["", `Motion trace · ${trace.duration}s`, ...trace.lines,
     "Largest movement reports · time | receiver X/Y | desktop X/Y | queue time",
     ...trace.peaks.map(([at, raw, sent, queue]) => `${at.toFixed(3)}s | ${raw?.join("/") ?? "generated"} | ${sent.join("/")} | ${queue === null ? "—" : `${queue.toFixed(2)}ms`}`),
     "Logitech button events", ...trace.controls.map(([at, control]) => `${at.toFixed(3)}s · ${control}`)] : [];
   const report = ["HWAC mouse bridge", connection, desktopUsbStatus(desktop_usb), `Receiver reports · ${received}`,
     `Desktop writes · ${written}`, `Queue waits · ${queue_waits}`, ...timings,
     "Recent input", ...inputs, ...movement, ""].join("\n");
-  const url = URL.createObjectURL(new Blob([report], { type: "text/plain" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "hwac-diagnostics.txt";
-  link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadFile(report, "text/plain", "hwac-diagnostics.txt");
 });
 
 byId("backup-file").addEventListener("change", async (event) => {

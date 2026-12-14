@@ -16,6 +16,7 @@ from .bridge import BUTTONS, LOGITECH_BUTTONS, WHEEL_DIRECTIONS
 from .dashboard_auth import DashboardPassword
 from .logitech_controls import BUTTON_BITS, BUTTON_LOCATIONS, decode_buttons
 from .motion_debug import MotionDebug
+from .mouse_history import MouseHistory
 from .service import State, serve
 
 TRIGGERS = {name.removeprefix("LOGITECH_"): (bit, position, mask)
@@ -537,6 +538,7 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
     state.queue_waits = 0
     state.input_history = deque(maxlen=24)
     state.motion_debug = MotionDebug(layout)
+    history = MouseHistory(filename.with_suffix(".history.json"), state)
     assets_dir = Path(__file__).with_name("web")
     assets = {f"/assets/{name}": (kind, (assets_dir / name).read_bytes()) for name, kind in (
         ("native.css", "text/css; charset=utf-8"), ("native.js", "text/javascript; charset=utf-8"),
@@ -546,7 +548,8 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
     password = DashboardPassword(password_file, lan_password(password_file)) if listen != "127.0.0.1" else None
     validate_layout(state.settings, layout)
     routes = {"/api/status": lambda: status_payload(state), "/api/settings": lambda: asdict(state.settings),
-              "/api/motion-timeline": lambda: state.motion_debug.timeline({name: bit for name, (bit, _, _) in TRIGGERS.items()})}
+              "/api/motion-timeline": lambda: state.motion_debug.timeline({name: bit for name, (bit, _, _) in TRIGGERS.items()}),
+              "/api/mouse-history": history.status}
     extra_options = {}
     if menu is not None:
         menu.native_ready = True
@@ -560,12 +563,16 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
                            password_link=password is not None)
 
     extra_options.setdefault("pages", {})["/diagnostics/motion"] = (render, state.motion_debug.start)
+    extra_options["pages"]["/diagnostics/history"] = (render, history.configure)
     with serve(state, port, listen=listen, password=password, assets=assets, max_form_bytes=196608,
                render=render,
                update=lambda state, value: update_repeat_settings(state, value, layout),
                json_routes=routes, **extra_options) as server:
         web = threading.Thread(target=server.serve_forever, daemon=True)
+        history_stop = threading.Event()
+        logger = threading.Thread(target=history.run, args=(history_stop,), daemon=True, name="mouse-history")
         web.start()
+        logger.start()
         if password is None:
             print(f"Native settings via SSH forwarding to 127.0.0.1:{server.server_port}.", flush=True)
         else:
@@ -575,3 +582,6 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
         finally:
             server.shutdown()
             web.join()
+            history_stop.set()
+            logger.join()
+            history.checkpoint(force=True)

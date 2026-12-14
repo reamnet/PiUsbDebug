@@ -1,5 +1,10 @@
 # Changelog
 
+## PiUsbDebug v3.0.10
+
+- Added 10-, 30-, and 60-second input captures, delayed starts, and a rolling window that can be stopped to inspect the most recent input.
+- Added optional lifetime receiver, desktop, and queue-wait totals with daily graphs and JSON export. Totals persist across service restarts.
+
 ## PiUsbDebug v3.0.9
 
 - Added graphs and JSON download for 10-second mouse captures. Compare receiver and desktop movement, scroll, button activity, report counts, and USB timing. Captures stay in bounded memory, and the browser draws the graphs on demand.

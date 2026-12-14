@@ -1,7 +1,7 @@
 "use strict";
 
 const motionGraphs = (() => {
-  const binUs = 50_000;
+  let binUs = 50_000;
   const colors = ["#65e6c1", "#ffcc8d"];
   const views = {
     x: ["X movement", "Peak HID counts"],
@@ -120,7 +120,8 @@ const motionGraphs = (() => {
     }
     for (let tick = 0; tick <= 5; tick++) {
       const index = tick * series[0].length / 5;
-      context.fillText(`${tick * capture.duration_us / 5_000_000}s`, x(index) - 9, height - 9);
+      const seconds = (tick * capture.duration_us / 5_000_000).toFixed(1).replace(/\.0$/, "");
+      context.fillText(`${seconds}s`, x(index) - (tick === 5 ? 20 : 9), height - 9);
     }
     const selected = Number(time.value);
     context.fillStyle = "#273444";
@@ -150,7 +151,7 @@ const motionGraphs = (() => {
       const value = series[side][selected];
       return `${name} ${value === null ? "no sample" : format(value)}`;
     });
-    const seconds = (index) => (index * binUs / 1_000_000).toFixed(2);
+    const seconds = (index) => (Math.min(index * binUs, capture.duration_us) / 1_000_000).toFixed(2);
     element("values").textContent = `${seconds(selected)}–${seconds(selected + 1)} s · ${sample.join(" · ")}`;
   }
 
@@ -172,12 +173,13 @@ const motionGraphs = (() => {
     load.disabled = true;
     status.textContent = "Loading capture…";
     try {
-      const response = await fetch("/api/motion-timeline", { signal: AbortSignal.timeout(8000) });
+      const response = await fetch("/api/motion-timeline", { signal: AbortSignal.timeout(25000) });
       if (!response.ok) throw new Error("Capture unavailable");
       const data = await response.json();
       if (requested !== captureId) return;
       if (data?.id !== requested) throw new Error("Capture changed");
       capture = data;
+      binUs = Math.max(50_000, Math.ceil(data.duration_us / 20_000_000) * 50_000);
       const options = Object.entries(views).map(([key, [label]]) => new Option(label, key));
       for (const [kind, buttons] of [["button", data.buttons], ["vendor", data.vendor_buttons]]) {
         for (const name of Object.keys(buttons)) options.push(new Option(`${name} button presses`, `${kind}:${name}`));

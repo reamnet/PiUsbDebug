@@ -110,3 +110,42 @@ class MotionDebugTests(unittest.TestCase):
         self.assertEqual([row[0] for row in timeline["reports"]], [2000, 3000])
         self.assertEqual([row[0] for row in timeline["vendor"]], [2000, 3000])
         self.assertEqual((timeline["trimmed"], timeline["vendor_trimmed"]), (1, 1))
+
+    def test_delayed_timed_capture_uses_the_selected_window(self):
+        self.finish()
+        self.debug.start(self.state, {"capture_seconds": "30", "capture_delay": "10"}.get)
+        self.assertEqual(self.debug.status()["starts_in"], 10)
+        start = self.debug.active.start
+        packet = self.packet(3)
+        for offset in (-1, 0.5, 25, 31):
+            ts = start + offset
+            self.debug.record(packet, packet, ts, ts, ts, True)
+        self.clock.return_value = start + 30
+        self.assertEqual(self.debug.status()["result"]["duration"], 30)
+        timeline = self.debug.timeline({})
+        self.assertEqual(timeline["duration_us"], 30_000_000)
+        self.assertEqual([report[0] for report in timeline["reports"]], [500_000, 25_000_000])
+
+    def test_rolling_capture_keeps_recent_samples_and_can_cancel_a_delay(self):
+        self.finish()
+        options = {"capture_action": "rolling", "capture_delay": "5"}
+        self.debug.start(self.state, options.get)
+        self.debug.stop()
+        self.assertIsNone(self.debug.status()["result"])
+        self.debug.start(self.state, options.get)
+        start = self.debug.active.start
+        self.clock.return_value = start + 18
+        self.assertEqual(self.debug.status()["rolling"], 10)
+        packet = self.packet(6)
+        for offset in (1, 8.5, 17):
+            ts = start + offset
+            self.debug.record(packet, packet, ts, ts, ts, True)
+            self.debug.queue_wait(ts)
+            self.debug.control("G8 down", ts, receiver=1, desktop=0)
+        self.debug.stop()
+        result = self.debug.status()["result"]
+        self.assertIn("Queue-full waits · 2", result["lines"])
+        self.assertEqual(result["controls"], [(0.5, "G8 down"), (9.0, "G8 down")])
+        timeline = self.debug.timeline({"G8": 1})
+        self.assertEqual([report[0] for report in timeline["reports"]], [500_000, 9_000_000])
+        self.assertEqual([report[0] for report in timeline["vendor"]], [500_000, 9_000_000])
