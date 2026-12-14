@@ -1,5 +1,9 @@
 # Changelog
 
+## PiUsbDebug v3.0.8
+
+- Added an option to activate native Logitech pull-down while the repeat-click binding is held, including between clicks. The hold-to-pause button also applies to repeat-triggered pull-down.
+
 ## PiUsbDebug v3.0.7
 
 - Added a configurable hold-to-pause button for native Logitech pull-down. The pause button can follow its existing mapping, pass through, or be blocked.

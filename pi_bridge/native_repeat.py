@@ -42,6 +42,7 @@ class RepeatSettings:
     button_map: dict[str, str] = field(default_factory=dict)
     wheel_map: dict[str, str] = field(default_factory=dict)
     pull_down: bool = False
+    pull_with_repeat: bool = False
     pull_speed: int = 30
     pull_variation: float = 15.0
     pull_angle: float = 3.0
@@ -137,10 +138,10 @@ class PullDown:
         self.target_speed = self.target_angle = self.target_at = 0.0
         self.wait_for_release = False
 
-    def sample(self, now, settings, chord, *, paused=False):
-        if not chord:
+    def sample(self, now, settings, active, *, paused=False):
+        if not active:
             self.wait_for_release = False
-        if not chord or not settings.armed or not settings.pull_down or self.wait_for_release or paused:
+        if not active or not settings.armed or not settings.pull_down or self.wait_for_release or paused:
             self.last = None
             self.x = self.y = 0.0
             return {}
@@ -337,8 +338,10 @@ class NativeRepeat:
 
     def mapped_axes(self, settings, bits, live, now):
         chord = self.layout.buttons.get("Left", 0) | self.layout.buttons.get("Right", 0)
+        chord_active = self.raw_buttons & chord == chord
+        repeat_active = settings.pull_with_repeat and settings.mode == "repeat" and self.running
         paused = bool(settings.pull_pause_button) and self.button_held(settings.pull_pause_button)
-        motion = self.pull.sample(now, settings, self.raw_buttons & chord == chord, paused=paused)
+        motion = self.pull.sample(now, settings, chord_active or repeat_active, paused=paused)
         if self.wiggle_delta:
             motion["x"] = motion.get("x", 0) + self.wiggle_delta
         if not live:
@@ -450,7 +453,8 @@ def form_settings(value, layout):
         armed=value("armed") == "1", mode=value("mode", "repeat"),
         button_map={name: action for name in (*layout.buttons, *TRIGGERS) if (action := value("button_" + name))},
         wheel_map={name: action for name in wheel_choices(layout) if (action := value("wheel_" + name))},
-        pull_down=value("pull_down") == "1", pull_speed=int(value("pull_speed", "30")),
+        pull_down=value("pull_down") == "1", pull_with_repeat=value("pull_with_repeat") == "1",
+        pull_speed=int(value("pull_speed", "30")),
         pull_variation=float(value("pull_variation", "15")), pull_angle=float(value("pull_angle", "3")),
         pull_pause_button=value("pull_pause_button", ""), pull_pause_input=value("pull_pause_input", "mapping"),
         wiggle=value("wiggle") == "1",

@@ -118,6 +118,7 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
     <section class="panel" id="motion">
       <div class="panel-head"><div><h2>Pull-down</h2><p>Hold the physical left and right buttons together to move downward.</p></div>
         {toggle("pull_down", "Enabled")}</div>
+      <div class="checks">{toggle("pull_with_repeat", "Also activate with the repeat-click trigger")}</div>
       <div class="fields cols-3">
         {number("pull_speed", "Speed (HID counts/s)", 1, 1000)}
         {number("pull_variation", "Speed variation (%)", 0, 50, "any")}
