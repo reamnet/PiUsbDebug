@@ -76,6 +76,9 @@ textarea { resize: vertical; font-family: "IBM Plex Mono", ui-monospace, monospa
 .mapping-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1.8rem; }
 .map-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; border-bottom: 1px solid var(--line); padding: .35rem 0; }
 .map-row select { width: 65%; margin-top: 0; }
+.release-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .7rem; }
+.release-panel [hidden] { display: none; }
+.release-panel #release-result:empty { display: none; }
 .mouse-table { overflow-x: auto; margin-bottom: .75rem; }
 .mouse-table table { width: 100%; border-collapse: collapse; text-align: left; }
 .mouse-table th, .mouse-table td { padding: .4rem .55rem; border-bottom: 1px solid var(--line); }

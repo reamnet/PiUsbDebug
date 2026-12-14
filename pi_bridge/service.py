@@ -498,7 +498,7 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
             super().setup()
 
         def log_request(self, code="-", size="-"):
-            if self.path not in ("/api/status", "/api/mouse-input") or code != 200:
+            if self.path not in ("/api/status", "/api/mouse-input", "/api/update") or code != 200:
                 super().log_request(code, size)
 
         def send_content(self, code, content_type, body):

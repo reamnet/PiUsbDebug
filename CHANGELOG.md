@@ -1,5 +1,10 @@
 # Changelog
 
+## PiUsbDebug v3.0.0
+
+- Added a dashboard release notice and one-click updates from stable GitHub Releases.
+- Includes the Raspberry Pi boot service, native Logitech G502 X bridge, and shareable custom mouse profiles.
+
 ## HWAC v1.6.1
 
 - **Use HWAC USB Mouse** now gives clicks and pull-down a dedicated, standard three-button Boot Mouse interface. It preserves the Pro Micro's USB vendor and product IDs. Upload firmware 1.6.1 and reconnect the board to use the new layout.

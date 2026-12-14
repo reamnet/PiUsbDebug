@@ -23,7 +23,7 @@ def options(values, selected):
                    f'{escape(label)}</option>' for value, label in values)
 
 
-def render_page(state, layout, csrf, notice, *, mouse_menu=False):
+def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=""):
     s = state.settings
     current = status_payload(state)
     buttons = tuple(layout.buttons)
@@ -79,6 +79,7 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False):
     </div>
   </header>
   {notice_html}
+  {release_panel}
   <form id="settings" method="post" action="/">
     <input type="hidden" name="csrf" value="{csrf}">
     <section class="panel" id="bindings">

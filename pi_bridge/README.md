@@ -23,6 +23,12 @@ If the installer reports that the USB device controller needs a reboot, run `sud
 
 Visit `http://<pi-ip>:8765` from a device on your network. Sign in as `hwac` and read the generated password on the Pi with `sudo cat /root/.config/hwac-pi/web-password`. The network dashboard uses HTTP. Use it on a trusted network. Run `systemctl status hwac-native.service` to see whether the bridge is ready and `journalctl -u hwac-native.service -n 50 --no-pager` for startup details. Rerun the installer to update an existing installation.
 
+### Update from the dashboard
+
+The **Software updates** panel shows the installed version and checks GitHub for a newer stable release. If one is available, select **Install** next to the version. The Pi downloads and checks the release while the mouse bridge is still running. It then releases the USB gadget, applies the update, and restarts through systemd. The dashboard reconnects after the restart.
+
+The updater preserves the G502 X settings, custom mouse library, and dashboard credentials. It fast-forwards a clean `main` checkout to the published tag. A checkout with local edits or divergent commits gets an error in the panel before the bridge stops. Installations older than v3.0.0 need to run the Pi installer once to gain the panel. Use the installer for system packages and boot setup as well.
+
 ### Build and share custom mouse profiles
 
 1. Plug a USB mouse or wireless USB receiver into a Pi host port. Open **Mouse models** in the dashboard. When the default Logitech receiver is disconnected, the service opens the mouse library directly.
@@ -297,4 +303,23 @@ For an update that changes only the Python bridge, stop it with Ctrl+C and run `
 
 ## Validation
 
-From the repository root, run `python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough pi_bridge.test_functionfs_passthrough pi_bridge.test_native_repeat pi_bridge.test_mouse_profiles` and `bash -n pi_bridge/gadget.sh`. The tests cover HID packet generation, physical and generated button ownership, reconnect behavior, settings, profile portability, and simulated GadgetFS and FunctionFS report forwarding. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
+From the repository root, run the Pi bridge tests:
+
+```bash
+python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough \
+  pi_bridge.test_functionfs_passthrough pi_bridge.test_native_repeat pi_bridge.test_mouse_profiles \
+  pi_bridge.test_release_update
+bash -n pi_bridge/gadget.sh
+```
+
+The tests cover HID packet generation, button ownership, settings, profile portability, simulated GadgetFS and FunctionFS report forwarding, and release application in a temporary Git checkout. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
+
+### Publish a PiUsbDebug release
+
+Set `pi_bridge/VERSION` to the stable tag, run the Pi bridge tests, and push the source to `main`. Publish a release from that commit. For example, with `v3.1.0` in `pi_bridge/VERSION` and the release commit checked out on `main`:
+
+```bash
+gh release create v3.1.0 --repo reamnet/PiUsbDebug --target "$(git rev-parse HEAD)" --latest
+```
+
+For a candidate, use a separate tag such as `v3.1.0-rc.1` and publish it with `--prerelease`. The dashboard offers stable published releases. The release tag must match the source version and point to a commit reachable from `main`.

@@ -1,0 +1,222 @@
+"""Check published releases and apply a verified fast-forward after USB shutdown."""
+
+from contextlib import ExitStack
+import fcntl
+from html import escape
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import threading
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+from .service import write_settings_file
+
+REPOSITORY = "reamnet/PiUsbDebug"
+GIT_URL = f"https://github.com/{REPOSITORY}.git"
+RELEASE_API = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
+RELEASE_URL = f"https://github.com/{REPOSITORY}/releases/tag/"
+VERSION_FILE = "pi_bridge/VERSION"
+RELEASE_REF = "refs/piusbdebug/update/release"
+MAIN_REF = "refs/piusbdebug/update/main"
+GIT_ERRORS = (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired)
+
+
+def version(tag):
+    match = re.fullmatch(r"v(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})", tag)
+    if not match:
+        raise ValueError("Expected a stable release tag such as v3.0.0.")
+    return tuple(map(int, match.groups()))
+
+
+def latest_release():
+    request = Request(RELEASE_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "PiUsbDebug"})
+    try:
+        with urlopen(request, timeout=8) as response:
+            content = response.read(131073)
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+    if len(content) > 131072:
+        raise ValueError("GitHub returned too much release metadata.")
+    data = json.loads(content)
+    if not isinstance(data, dict) or data.get("draft") is not False or data.get("prerelease") is not False:
+        raise ValueError("GitHub did not return a published stable release.")
+    tag = data.get("tag_name")
+    if not isinstance(tag, str):
+        raise ValueError("GitHub did not provide a release tag.")
+    version(tag)
+    return tag
+
+
+class ReleaseUpdater:
+    def __init__(self, checkout, result_file, stop, *, managed=False, lock_dir=Path("/run/lock")):
+        self.checkout = checkout
+        self.result_file = result_file
+        self.stop = stop
+        self.managed = managed
+        self.lock_path = lock_dir / "piusbdebug-install.lock"
+        self.lock = threading.Lock()
+        self.next_check = 0.0
+        self.checking = False
+        self.installing = False
+        self.latest = None
+        self.check_error = ""
+        self.pending = None
+        self.result = ""
+        self.installed = ""
+        try:
+            installed = (checkout / VERSION_FILE).read_text().strip()
+            version(installed)
+            self.installed = installed
+        except (OSError, ValueError):
+            self.managed = False
+            self.check_error = "Could not read the installed PiUsbDebug version."
+        try:
+            result = json.loads(result_file.read_text()).get("message")
+            if isinstance(result, str):
+                self.result = result
+        except (OSError, ValueError, AttributeError):
+            pass
+
+    def status(self):
+        with self.lock:
+            if self.installed and not (self.checking or self.installing) and time.monotonic() >= self.next_check:
+                self.checking = True
+                threading.Thread(target=self.check, name="release-check", daemon=True).start()
+            available = bool(self.latest and self.installed and version(self.latest) > version(self.installed))
+            return {"installed": self.installed, "latest": self.latest, "available": available,
+                    "can_update": self.managed and available, "checking": self.checking,
+                    "installing": self.installing, "error": self.check_error, "result": self.result,
+                    "notes": RELEASE_URL + self.latest if self.latest else ""}
+
+    def check(self):
+        try:
+            latest = latest_release()
+            error = ""
+        except (OSError, ValueError) as failure:
+            print(f"Release check unavailable: {failure}", flush=True)
+            latest = None
+            error = "Could not check GitHub for releases."
+        with self.lock:
+            self.latest, self.check_error = latest, error
+            self.next_check = time.monotonic() + (300 if error else 6 * 3600)
+            self.checking = False
+
+    def request(self, _state, value):
+        if value("update_action") != "install":
+            raise ValueError("Choose Install update to continue.")
+        with self.lock:
+            if not self.managed:
+                raise ValueError("One-click updates require the installed PiUsbDebug service.")
+            if self.installing:
+                raise ValueError("An update is already in progress.")
+            if self.checking or not self.latest or version(self.latest) <= version(self.installed):
+                raise ValueError("There is no newer stable release ready to install.")
+            self.installing = True
+            self.result = "Downloading and checking the release…"
+            threading.Thread(target=self.prepare, args=(self.latest,), name="release-download", daemon=True).start()
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.checkout), *args], check=True, capture_output=True, text=True,
+                              timeout=60).stdout.strip()
+
+    def clean_head(self):
+        if self.git("rev-parse", "--abbrev-ref", "HEAD") != "main":
+            raise ValueError("Switch the PiUsbDebug checkout to main before updating.")
+        if self.git("status", "--porcelain"):
+            raise ValueError("Save the local PiUsbDebug checkout changes before updating.")
+        return self.git("rev-parse", "HEAD")
+
+    def write_result(self, message):
+        self.result = message
+        try:
+            write_settings_file(self.result_file, {"message": message})
+        except OSError as error:
+            print(f"Could not save the release update result: {error}", flush=True)
+
+    def fail(self, error):
+        if isinstance(error, ValueError):
+            message = str(error)
+        else:
+            message = "Could not install the release. See the PiUsbDebug service log for details."
+            print(f"PiUsbDebug update failed: {error}", flush=True)
+            if isinstance(error, subprocess.CalledProcessError) and error.stderr:
+                print(error.stderr.strip(), flush=True)
+        with self.lock:
+            self.installing = False
+            self.write_result(message)
+
+    def prepare(self, tag):
+        try:
+            with ExitStack() as stack:
+                fd = os.open(self.lock_path, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+                lease = stack.enter_context(os.fdopen(fd, "a"))
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError as error:
+                    raise ValueError("Another PiUsbDebug installation is running.") from error
+                old_head = self.clean_head()
+                if latest_release() != tag:
+                    with self.lock:
+                        self.next_check = 0.0
+                        self.latest = None
+                    raise ValueError("The latest published release changed. Wait for the new version to appear and try again.")
+                self.git("fetch", "--no-tags", "--atomic", GIT_URL,
+                         f"+refs/tags/{tag}:{RELEASE_REF}", f"+refs/heads/main:{MAIN_REF}")
+                commit = self.git("rev-parse", "--verify", f"{RELEASE_REF}^{{commit}}")
+                if self.git("show", f"{commit}:{VERSION_FILE}") != tag:
+                    raise ValueError("The published release tag does not match the version in its source.")
+                try:
+                    self.git("merge-base", "--is-ancestor", commit, MAIN_REF)
+                    self.git("merge-base", "--is-ancestor", old_head, commit)
+                except subprocess.CalledProcessError as error:
+                    if error.returncode != 1:
+                        raise
+                    raise ValueError("The release cannot fast-forward this checkout. Your local commits have been preserved.") from error
+                with self.lock:
+                    if self.stop.is_set():
+                        return
+                    self.pending = (tag, old_head, commit, stack.pop_all())
+                    self.result = "Release verified. The bridge is restarting…"
+                    self.stop.set()
+        except GIT_ERRORS as error:
+            self.fail(error)
+
+    def finish(self):
+        """Update tracked application files once the bridge has released its USB gadget."""
+        with self.lock:
+            pending, self.pending = self.pending, None
+        if pending is None:
+            return
+        tag, old_head, commit, lease = pending
+        with lease:
+            try:
+                if self.clean_head() != old_head:
+                    raise ValueError("The checkout changed while the update was downloading. Try again from main.")
+                self.git("merge", "--ff-only", commit)
+                self.write_result(f"Installed {tag}.")
+                print(f"Installed PiUsbDebug {tag} at {commit}.", flush=True)
+            except GIT_ERRORS as error:
+                self.fail(error)
+
+    def panel(self, csrf):
+        return f"""<section class="panel release-panel" id="release-update">
+<div><h2>Software updates</h2><p id="release-message" role="status">Checking for a release…</p>
+<p id="release-result" role="status"></p></div>
+<form action="/updates" method="post" id="update-form" class="toolbar">
+<input type="hidden" name="csrf" value="{escape(csrf)}"><input type="hidden" name="update_action" value="install">
+<a id="release-notes" class="button" hidden>Release notes</a>
+<button type="submit" id="install-release" class="primary" hidden>Install update</button>
+</form></section><script src="/assets/release.js" defer></script>"""
+
+    def render(self, _state, csrf, notice):
+        message = f'<p class="notice" role="status">{escape(notice)}</p>' if notice else ""
+        return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Software updates · HWAC</title>
+<link rel="stylesheet" href="/assets/native.css"></head><body><main><p><a href="/">Mouse bridge</a></p>
+{message}{self.panel(csrf)}</main></body></html>"""

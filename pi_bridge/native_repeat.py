@@ -511,7 +511,10 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
         routes.update(menu.routes(state))
         extra_options = menu.web_options()
     with serve(state, port, listen=listen, password=password, assets=assets, max_form_bytes=196608,
-               render=lambda state, csrf, notice: render_page(state, layout, csrf, notice, mouse_menu=menu is not None),
+               render=lambda state, csrf, notice: render_page(
+                   state, layout, csrf, notice, mouse_menu=menu is not None,
+                   release_panel=menu.release_panel(csrf) if menu is not None else "",
+               ),
                update=lambda state, value: update_repeat_settings(state, value, layout),
                json_routes=routes, **extra_options) as server:
         web = threading.Thread(target=server.serve_forever, daemon=True)

@@ -23,23 +23,36 @@ class MouseMenu:
         self.switching = False
         self.custom_ready = False
         self.native_ready = False
+        self.updater = None
 
     def web_options(self):
+        pages = {"/mice": (self.render, self.update)}
+        if self.updater is not None:
+            pages["/updates"] = (self.updater.render, self.updater.request)
         return {
-            "pages": {"/mice": (self.render, self.update)},
+            "pages": pages,
             "max_form_fields": 170,
         }
 
     def assets(self):
-        return {"/assets/mice.js": asset("mice.js", "text/javascript; charset=utf-8")}
+        assets = {"/assets/mice.js": asset("mice.js", "text/javascript; charset=utf-8")}
+        if self.updater is not None:
+            assets["/assets/release.js"] = asset("release.js", "text/javascript; charset=utf-8")
+        return assets
 
     def routes(self, state):
-        return {
+        routes = {
             "/api/mouse-profiles": lambda: {key: row["document"] for key, row in self.library.profiles.items()},
             "/api/mouse-input": lambda: {"control": state.last_control, "status": state.status,
                                         "running": self.started, "switching": self.switching,
                                         "editable": self.custom_ready},
         }
+        if self.updater is not None:
+            routes["/api/update"] = self.updater.status
+        return routes
+
+    def release_panel(self, csrf):
+        return self.updater.panel(csrf) if self.updater is not None else ""
 
     def update(self, state, value):
         library = self.library
@@ -129,6 +142,7 @@ class MouseMenu:
       data-editable="{int(render_editor)}">
 <header class="intro"><div><h1>Mouse models</h1><p id="mouse-status">{escape(state.status)}</p></div>{native_link}</header>
 {message}
+{self.release_panel(csrf)}
 <section class="panel"><h2>Select a mouse</h2>
 <form method="post" action="/mice" class="profile-row" id="activate-mouse">{csrf_field}
 <label>Mouse profile<select id="mouse-profile" name="mouse_profile">{options(models, self.library.active)}</select></label>

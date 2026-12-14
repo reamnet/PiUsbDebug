@@ -13,6 +13,7 @@ from .gadgetfs_probe import selected_receiver
 from .mouse_menu import MouseMenu, asset
 from .mouse_profiles import G502, MouseLibrary, decode_mapping, identify_mouse
 from .native_repeat import lan_password
+from .release_update import ReleaseUpdater
 from .service import State, run_bridge, serve
 
 GADGET = Path("/sys/kernel/config/usb_gadget/hwac_custom")
@@ -89,13 +90,19 @@ def run_managed(args, run_native, *, lock_dir=Path("/run/lock")):
         if GADGET.exists():
             # ConfigFS can retain this gadget after an interrupted process.
             custom_gadget("stop")
-        return run_selected_mouse(args, run_native)
+        library = MouseLibrary(args.config.with_suffix(".mouse-library.json"))
+        menu = MouseMenu(library)
+        menu.updater = ReleaseUpdater(Path(__file__).resolve().parents[1], args.config.with_suffix(".release-update.json"),
+                                      menu.stop, managed=os.geteuid() == 0 and bool(os.environ.get("INVOCATION_ID")),
+                                      lock_dir=lock_dir)
+        result = run_selected_mouse(args, run_native, menu)
+        if result == 0:
+            menu.updater.finish()
+        return result
 
 
-def run_selected_mouse(args, run_native):
-    library = MouseLibrary(args.config.with_suffix(".mouse-library.json"))
-    menu = MouseMenu(library)
-    if library.active != G502:
+def run_selected_mouse(args, run_native, menu):
+    if menu.library.active != G502:
         return run_custom(args, menu)
 
     try:
