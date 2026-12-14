@@ -78,7 +78,7 @@ textarea { resize: vertical; font-family: "IBM Plex Mono", ui-monospace, monospa
 .map-row select { width: 65%; margin-top: 0; }
 .release-panel { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .7rem; }
 .release-panel [hidden] { display: none; }
-.release-panel #release-result:empty { display: none; }
+.release-panel p:empty { display: none; }
 .account-panel { max-width: 30rem; }
 .account-panel input[type="password"] {
   display: block; width: 100%; margin-top: .35rem; padding: .55rem .65rem;

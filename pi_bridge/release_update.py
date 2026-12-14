@@ -33,7 +33,8 @@ def version(tag):
 
 
 def latest_release():
-    request = Request(RELEASE_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "PiUsbDebug"})
+    request = Request(RELEASE_API, headers={"Accept": "application/vnd.github+json", "User-Agent": "PiUsbDebug",
+                                           "Cache-Control": "no-cache"})
     try:
         with urlopen(request, timeout=8) as response:
             content = response.read(131073)
@@ -62,6 +63,7 @@ class ReleaseUpdater:
         self.lock_path = lock_dir / "piusbdebug-install.lock"
         self.lock = threading.Lock()
         self.next_check = 0.0
+        self.checked_at = None
         self.checking = False
         self.installing = False
         self.latest = None
@@ -85,14 +87,20 @@ class ReleaseUpdater:
 
     def status(self):
         with self.lock:
-            if self.installed and not (self.checking or self.installing) and time.monotonic() >= self.next_check:
-                self.checking = True
-                threading.Thread(target=self.check, name="release-check", daemon=True).start()
+            if self.installed and time.monotonic() >= self.next_check:
+                self._start_check()
             available = bool(self.latest and self.installed and version(self.latest) > version(self.installed))
             return {"installed": self.installed, "latest": self.latest, "available": available,
                     "can_update": self.managed and available, "checking": self.checking,
                     "installing": self.installing, "error": self.check_error, "result": self.result,
-                    "notes": RELEASE_URL + self.latest if self.latest else ""}
+                    "notes": RELEASE_URL + self.latest if self.latest else "", "checked_at": self.checked_at}
+
+    def _start_check(self):
+        if self.checking or self.installing:
+            return
+        self.checking = True
+        self.check_error = ""
+        threading.Thread(target=self.check, name="release-check", daemon=True).start()
 
     def check(self):
         try:
@@ -104,13 +112,20 @@ class ReleaseUpdater:
             error = "Could not check GitHub for releases."
         with self.lock:
             self.latest, self.check_error = latest, error
+            self.checked_at = time.time()
             self.next_check = time.monotonic() + (300 if error else 6 * 3600)
             self.checking = False
 
     def request(self, _state, value):
-        if value("update_action") != "install":
-            raise ValueError("Choose Install update to continue.")
+        action = value("update_action")
         with self.lock:
+            if action == "check":
+                if not self.installed:
+                    raise ValueError("Could not read the installed PiUsbDebug version.")
+                self._start_check()
+                return
+            if action != "install":
+                raise ValueError("Choose Check for updates or Install update.")
             if not self.managed:
                 raise ValueError("One-click updates require the installed PiUsbDebug service.")
             if self.installing:
@@ -207,11 +222,12 @@ class ReleaseUpdater:
     def panel(self, csrf):
         return f"""<section class="panel release-panel" id="release-update">
 <div><h2>Software updates</h2><p id="release-message" role="status">Checking for a release…</p>
-<p id="release-result" role="status"></p></div>
+<p id="release-checked"></p><p id="release-result" role="status"></p></div>
 <form action="/updates" method="post" id="update-form" class="toolbar">
-<input type="hidden" name="csrf" value="{escape(csrf)}"><input type="hidden" name="update_action" value="install">
+<input type="hidden" name="csrf" value="{escape(csrf)}">
+<button type="submit" id="check-release" name="update_action" value="check">Check for updates</button>
 <a id="release-notes" class="button" hidden>Release notes</a>
-<button type="submit" id="install-release" class="primary" hidden>Install update</button>
+<button type="submit" id="install-release" name="update_action" value="install" class="primary" hidden>Install update</button>
 </form></section><script src="/assets/release.js" defer></script>"""
 
     def render(self, _state, csrf, notice):

@@ -1,5 +1,9 @@
 # Changelog
 
+## PiUsbDebug v3.0.3
+
+- Added **Check for updates** and the last check time to the dashboard. Manual checks bypass the cached release status.
+
 ## PiUsbDebug v3.0.2
 
 - Added a 10-second native motion trace with receiver and desktop X/Y counts, queue timing, generated motion, and Logitech button events.

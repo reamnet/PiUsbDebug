@@ -29,7 +29,7 @@ Sign in as `hwac` and select **Change password** in the sidebar. Enter your curr
 
 ### Update from the dashboard
 
-The **Software updates** panel shows the installed version and checks GitHub for a newer stable release. If one is available, select **Install** next to the version. The Pi downloads and checks the release while the mouse bridge is still running. It then releases the USB gadget, applies the update, and restarts through systemd. The dashboard reconnects after the restart.
+The **Software updates** panel shows the installed version and the time of the last GitHub check. Select **Check for updates** to check immediately. Automatic checks reuse the last result for up to six hours. If a newer stable release is available, select **Install** next to the version. The Pi downloads and checks the release while the mouse bridge is still running. It then releases the USB gadget, applies the update, and restarts through systemd. The dashboard reconnects after the restart.
 
 The updater preserves the G502 X settings, custom mouse library, and dashboard credentials. It fast-forwards a clean `main` checkout to the published tag. A checkout with local edits or divergent commits gets an error in the panel before the bridge stops. Installations older than v3.0.0 need to run the Pi installer once to gain the panel. Use the installer for system packages and boot setup as well.
 

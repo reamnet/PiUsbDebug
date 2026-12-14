@@ -65,6 +65,40 @@ class ReleaseApplicationTests(unittest.TestCase):
         self.git(self.origin, "commit", "-qm", tag)
         self.git(self.origin, "tag", "-a", tag, "-m", tag)
 
+    def test_manual_check_bypasses_cache_and_coalesces_overlapping_requests(self):
+        self.latest.return_value = "v3.0.0"
+        self.updater.check()
+        status = self.updater.status()
+        self.assertFalse(status["available"])
+        self.assertIsNotNone(status["checked_at"])
+        self.latest.assert_called_once()
+
+        allow_response = threading.Event()
+        finished = threading.Event()
+        real_check = self.updater.check
+
+        def next_release():
+            allow_response.wait(2)
+            return "v3.0.1"
+
+        def run_check():
+            real_check()
+            finished.set()
+
+        self.latest.side_effect = next_release
+        with patch.object(self.updater, "check", side_effect=run_check) as worker:
+            try:
+                self.updater.request(None, {"update_action": "check"}.get)
+                self.assertTrue(self.updater.status()["checking"])
+                self.updater.request(None, {"update_action": "check"}.get)
+            finally:
+                allow_response.set()
+            self.assertTrue(finished.wait(2))
+            worker.assert_called_once()
+        self.assertEqual(self.latest.call_count, 2)
+        self.assertTrue(self.updater.status()["available"])
+        self.assertFalse(self.stop.is_set())
+
     def test_prepare_leaves_active_code_in_place_until_bridge_stops(self):
         self.updater.check()
         self.assertTrue(self.updater.status()["available"])
