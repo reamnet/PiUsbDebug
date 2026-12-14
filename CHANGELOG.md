@@ -1,5 +1,9 @@
 # Changelog
 
+## PiUsbDebug v3.0.4
+
+- Added an opt-in high-speed desktop USB test for the native Logitech relay, with negotiated speed and mouse polling interval in Diagnostics.
+
 ## PiUsbDebug v3.0.3
 
 - Added **Check for updates** and the last check time to the dashboard. Manual checks bypass the cached release status.

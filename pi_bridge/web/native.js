@@ -14,6 +14,13 @@ function list(id, lines) {
   }));
 }
 
+function desktopUsbStatus(link) {
+  if (!link) return "";
+  const speed = link.negotiated || "waiting for Windows";
+  const interval = link.poll_us === null ? "" : ` · ${link.poll_us} µs advertised mouse interval`;
+  return `Desktop USB · ${speed} (requested ${link.requested})${interval}`;
+}
+
 function motionSummary(motion) {
   const trace = motion.result;
   byId("motion-start").disabled = startingMotion || motion.remaining > 0;
@@ -50,6 +57,7 @@ async function refresh() {
       received: status.received.toLocaleString(),
       written: status.written.toLocaleString(),
       "queue-waits": status.queue_waits.toLocaleString(),
+      "desktop-usb": desktopUsbStatus(status.desktop_usb),
     };
     for (const [id, value] of Object.entries(fields)) byId(id).textContent = value;
     lastPressed = status.pressed;
@@ -94,13 +102,13 @@ byId("motion-form").addEventListener("submit", async (event) => {
 
 byId("diagnostic-report").addEventListener("click", () => {
   if (!latestStatus) return;
-  const { connection, received, written, queue_waits, timings, inputs, motion } = latestStatus;
+  const { connection, received, written, queue_waits, timings, inputs, motion, desktop_usb } = latestStatus;
   const trace = motion?.result;
   const movement = trace ? ["", "10-second motion trace", ...trace.lines,
     "Largest movement reports · time | receiver X/Y | desktop X/Y | queue time",
     ...trace.peaks.map(([at, raw, sent, queue]) => `${at.toFixed(3)}s | ${raw?.join("/") ?? "generated"} | ${sent.join("/")} | ${queue === null ? "—" : `${queue.toFixed(2)}ms`}`),
     "Logitech button events", ...trace.controls.map(([at, control]) => `${at.toFixed(3)}s · ${control}`)] : [];
-  const report = ["HWAC mouse bridge", connection, `Receiver reports · ${received}`,
+  const report = ["HWAC mouse bridge", connection, desktopUsbStatus(desktop_usb), `Receiver reports · ${received}`,
     `Desktop writes · ${written}`, `Queue waits · ${queue_waits}`, ...timings,
     "Recent input", ...inputs, ...movement, ""].join("\n");
   const url = URL.createObjectURL(new Blob([report], { type: "text/plain" }));

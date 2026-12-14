@@ -17,7 +17,8 @@ def status_payload(state):
     motion = debug.status() if debug is not None else {"remaining": 0, "result": None}
     return {"connection": state.status, "control": state.last_control or "Waiting for input",
             "pressed": state.last_pressed, "received": received, "written": written,
-            "queue_waits": state.queue_waits, "timings": timings, "inputs": tuple(state.input_history), "motion": motion}
+            "queue_waits": state.queue_waits, "timings": timings, "inputs": tuple(state.input_history), "motion": motion,
+            "desktop_usb": getattr(state, "desktop_usb", None)}
 
 
 def options(values, selected):
@@ -159,6 +160,7 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
       <div><dt>Desktop writes</dt><dd id="written">{current['written']}</dd></div>
       <div><dt>Queue waits</dt><dd id="queue-waits">{current['queue_waits']}</dd></div>
     </dl>
+    <p id="desktop-usb"></p>
     <ul class="timings" id="timings"></ul>
     <details id="motion-trace"><summary>Motion trace</summary>
       <form id="motion-form" action="/diagnostics/motion" method="post" class="checks">

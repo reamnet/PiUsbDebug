@@ -224,6 +224,24 @@ python3 -m pi_bridge.native_passthrough --backend functionfs --connect --seconds
 
 FunctionFS queues each USB control write when the relay reads it rather than prequeuing the data in GadgetFS. The relay creates and removes a separate gadget for the timed test. When it reports that Windows enabled the receiver interfaces, reopen G HUB and try one DPI change if the mouse appears. Record any FunctionFS interruption and whether the seven-byte HID++ write is accepted and receives a reply. The physical Windows test is still required.
 
+#### Compare desktop USB high speed
+
+The native relay defaults to full-speed USB. The experimental `--desktop-usb high-speed` option adds high-speed descriptors with a 125 µs mouse polling interval. Standard full-speed descriptors remain available if the link negotiates full speed. The physical Logitech receiver, HID report layout, and G HUB control forwarding use the existing paths. Faster desktop polling gives Windows more opportunities to read the next report, and the receiver still determines how often new physical reports arrive.
+
+On an installed Pi, take a **Diagnostics → Motion trace** baseline first. Then temporarily stop the service and run this three-minute test from SSH:
+
+```bash
+sudo bash -c '
+  cd /root/PiUsbDebug || exit
+  systemctl stop hwac-native.service || exit
+  trap "systemctl start hwac-native.service" EXIT
+  python3 -m pi_bridge.native_passthrough --backend functionfs --connect --seconds 180 \
+    --enable-mappings --listen 0.0.0.0 --desktop-usb high-speed --config /root/.config/hwac-pi/settings.json
+'
+```
+
+When the test ends or you press Ctrl+C, the service starts again with its regular options. During the test, verify **Desktop USB** shows `high-speed` and a **125 µs advertised mouse interval**. Capture another motion trace under the same conditions and compare **Desktop write duration**. Check G HUB and G8 during the same run. Test with stable Pi power so CPU throttling and USB power issues do not skew the comparison.
+
 #### Repeat clicks through the native Logitech mouse
 
 Start with a working FunctionFS connection. Stop the relay with Ctrl+C and run the following from the Pi checkout as root:

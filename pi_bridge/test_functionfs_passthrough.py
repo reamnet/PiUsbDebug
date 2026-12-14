@@ -1,5 +1,8 @@
 import struct
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import threading
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -31,6 +34,42 @@ class FunctionFSPassthroughTests(unittest.TestCase):
         self.assertEqual(text[18:], b"Mouse\0Management\0")
         native = actual[:27] + desc[16:]
         self.assertEqual([entry["endpoint"] for entry in receiver_layout(native)], ENDPOINTS)
+
+    def test_high_speed_shortens_only_mouse_polling_and_retains_full_speed_fallback(self):
+        actual = descriptors_with_interface_strings()
+        strings = {6: "Mouse", 9: "Management"}
+        legacy, legacy_strings = backend.function_descriptors(actual, strings.__getitem__, 0x409)
+        dual, dual_strings = backend.function_descriptors(actual, strings.__getitem__, 0x409, high_speed=True)
+        body_length = len(legacy) - 16
+        self.assertEqual(struct.unpack("<IIIII", dual[:20]), (3, len(dual), 3, 9, 9))
+        self.assertEqual(dual[20:20 + body_length], legacy[16:])
+        self.assertEqual(dual_strings, legacy_strings)
+        expected = bytearray(legacy[16:])
+        for descriptor, interval in zip(ENDPOINTS, (1, 4, 4)):
+            expected[expected.index(descriptor) + 6] = interval
+        self.assertEqual(dual[20 + body_length:], expected)
+
+    def test_diagnostics_record_negotiated_usb_speed_on_enable(self):
+        enable = backend.FUNCTIONFS_EVENT.pack(bytes(8), backend.FUNCTIONFS_ENABLE)
+        disable = backend.FUNCTIONFS_EVENT.pack(bytes(8), backend.FUNCTIONFS_DISABLE)
+        layout = receiver_layout(descriptors_with_interface_strings())
+        with TemporaryDirectory() as directory:
+            speed_path = Path(directory) / "current_speed"
+            for negotiated, interval in (("high-speed", 125), ("full-speed", 1000), ("unknown", None)):
+                with self.subTest(negotiated=negotiated):
+                    speed_path.write_text(negotiated + "\n")
+                    repeat = SimpleNamespace(state=SimpleNamespace())
+                    threads = []
+                    with (
+                        patch.object(backend.os, "read", side_effect=(enable, disable)),
+                        patch.object(backend.select, "select", return_value=([9], [], [])),
+                        patch.object(backend, "start_interrupt_relays", side_effect=lambda *args: threads.append(Mock())),
+                    ):
+                        backend.run_functionfs(9, [10, 11, 12], layout, Mock(), 5, False, threading.Event(), threads,
+                                               {}, repeat, shutdown=threading.Event(), current_speed_path=speed_path,
+                                               desktop_usb="high-speed")
+                    self.assertEqual(repeat.state.desktop_usb, {"requested": "high-speed", "negotiated": negotiated,
+                                                               "poll_us": interval})
 
     def test_functionfs_reads_a_seven_byte_control_write_then_forwards_it(self):
         actual = descriptors_with_interface_strings()

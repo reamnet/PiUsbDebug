@@ -380,6 +380,8 @@ def main():
     duration.add_argument("--forever", action="store_true", help="Run FunctionFS without a time limit")
     parser.add_argument("--connect", action="store_true", help="Claim the receiver and attach it to Windows")
     parser.add_argument("--backend", choices=("gadgetfs", "functionfs"), default="gadgetfs")
+    parser.add_argument("--desktop-usb", choices=("full-speed", "high-speed"), default="full-speed",
+                        help="Desktop USB speed limit for native FunctionFS. High-speed enables experimental 125 µs mouse polling")
     parser.add_argument("--trace-hidpp", action="store_true", help="Log vendor command and reply headers without payloads")
     parser.add_argument("--enable-mappings", action="store_true", help="Enable the FunctionFS native repeat settings page")
     parser.add_argument("--port", type=int, choices=range(1, 65536), metavar="PORT", default=8765,
@@ -391,6 +393,8 @@ def main():
         parser.error("--enable-mappings requires --backend functionfs and --connect")
     if args.forever and (not args.connect or args.backend != "functionfs"):
         parser.error("--forever requires --backend functionfs and --connect")
+    if args.desktop_usb == "high-speed" and (not args.connect or args.backend != "functionfs"):
+        parser.error("--desktop-usb high-speed requires --backend functionfs and --connect")
     if args.forever and args.enable_mappings:
         from .mouse_runtime import run_managed
 
@@ -450,7 +454,8 @@ def run_native(args, *, menu=None):
                 with mapping as repeat:
                     seconds = None if args.forever else args.seconds
                     passthrough_functionfs(controllers[0].name, descriptors, layout, usb, seconds,
-                                           args.trace_hidpp, repeat, shutdown=menu.stop if menu else None)
+                                           args.trace_hidpp, repeat, shutdown=menu.stop if menu else None,
+                                           desktop_usb=args.desktop_usb)
             else:
                 passthrough(args.gadgetfs, controllers[0].name, descriptors, layout, usb, args.seconds, args.trace_hidpp)
     except KeyboardInterrupt:
