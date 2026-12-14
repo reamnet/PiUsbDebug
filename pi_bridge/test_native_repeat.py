@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from urllib.parse import urlencode
 
 from .logitech_controls import HEADER
+from .motion_debug import MotionDebug, summarize
 from .native_mouse import mouse_report
 from .native_passthrough import forward_control, relay_mapped_mouse
 from .native_repeat import NativeRepeat, RepeatSettings, repeat_settings, update_repeat_settings
@@ -257,6 +258,8 @@ class NativeRepeatTests(unittest.TestCase):
         endpoint = bytes((7, 5, 0x81, 3, 8, 0, 1))
         written = []
         down = b"\x02\x03" + STILL[2:]
+        debug = self.state.motion_debug = MotionDebug(self.repeat.layout)
+        debug.start(self.state, None)
 
         def capture(_address, _size):
             if usb.interrupt_in.call_count == 1:
@@ -280,6 +283,10 @@ class NativeRepeatTests(unittest.TestCase):
         usb.interrupt_in.assert_called_with(0x81, 8)
         self.assertEqual(written, [PHYSICAL, down, STILL])
         self.assertEqual(counts, [1, 3])
+        result = summarize(debug.layout, debug.active)
+        self.assertIn("Physical reports with changed X/Y · 0 of 1", result["lines"])
+        self.assertIn("Generated reports with movement · 0", result["lines"])
+        self.assertEqual([control for _, control in result["controls"]], ["G8 down", "G8 up"])
 
     def test_receiver_keeps_reading_while_desktop_write_is_blocked(self):
         usb = Mock()

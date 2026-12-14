@@ -1,5 +1,9 @@
 # Changelog
 
+## PiUsbDebug v3.0.2
+
+- Added a 10-second native motion trace with receiver and desktop X/Y counts, queue timing, generated motion, and Logitech button events.
+
 ## PiUsbDebug v3.0.1
 
 - Change the network dashboard password from the sidebar. The new password takes effect while the mouse bridge keeps running.

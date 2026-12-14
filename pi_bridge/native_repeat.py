@@ -10,10 +10,12 @@ from pathlib import Path
 from random import Random
 import secrets
 import threading
+import time
 
 from .bridge import BUTTONS, LOGITECH_BUTTONS, WHEEL_DIRECTIONS
 from .dashboard_auth import DashboardPassword
 from .logitech_controls import BUTTON_BITS, BUTTON_LOCATIONS, decode_buttons
+from .motion_debug import MotionDebug
 from .service import State, serve
 
 TRIGGERS = {name.removeprefix("LOGITECH_"): (bit, position, mask)
@@ -201,6 +203,9 @@ class NativeRepeat:
             )
             self.record_control(description, next((name for name, (bit, _, _) in TRIGGERS.items()
                                                    if changes & buttons & bit), ""))
+            debug = getattr(self.state, "motion_debug", None)
+            if debug is not None and debug.active is not None:
+                debug.control(description, time.monotonic())
         self.vendor_buttons = buttons
         settings = self.state.settings
         if self.report_protocol and settings.armed and buttons:
@@ -497,6 +502,7 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
     state.last_pressed = ""
     state.queue_waits = 0
     state.input_history = deque(maxlen=24)
+    state.motion_debug = MotionDebug(layout)
     assets_dir = Path(__file__).with_name("web")
     assets = {f"/assets/{name}": (kind, (assets_dir / name).read_bytes()) for name, kind in (
         ("native.css", "text/css; charset=utf-8"), ("native.js", "text/javascript; charset=utf-8"),
@@ -511,12 +517,15 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
         assets.update(menu.assets())
         routes.update(menu.routes(state))
         extra_options = menu.web_options()
+
+    def render(state, csrf, notice):
+        return render_page(state, layout, csrf, notice, mouse_menu=menu is not None,
+                           release_panel=menu.release_panel(csrf) if menu is not None else "",
+                           password_link=password is not None)
+
+    extra_options.setdefault("pages", {})["/diagnostics/motion"] = (render, state.motion_debug.start)
     with serve(state, port, listen=listen, password=password, assets=assets, max_form_bytes=196608,
-               render=lambda state, csrf, notice: render_page(
-                   state, layout, csrf, notice, mouse_menu=menu is not None,
-                   release_panel=menu.release_panel(csrf) if menu is not None else "",
-                   password_link=password is not None,
-               ),
+               render=render,
                update=lambda state, value: update_repeat_settings(state, value, layout),
                json_routes=routes, **extra_options) as server:
         web = threading.Thread(target=server.serve_forever, daemon=True)

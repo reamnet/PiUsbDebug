@@ -91,6 +91,7 @@ textarea { resize: vertical; font-family: "IBM Plex Mono", ui-monospace, monospa
 .mouse-table td { min-width: 8rem; }
 .mouse-table input, .mouse-table select { margin-top: 0; }
 .mouse-table .learned-row { color: var(--accent); background: #122921; }
+.mouse-table caption { padding-bottom: .45rem; text-align: left; color: var(--muted); }
 .profile-row { align-items: end; margin-bottom: .6rem; }
 .profile-row label { width: min(17rem, 100%); }
 .import { position: relative; overflow: hidden; font-size: 1rem; }

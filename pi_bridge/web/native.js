@@ -4,11 +4,34 @@ const byId = (id) => document.getElementById(id);
 let lastPressed = "";
 let refreshing = false;
 let latestStatus = null;
+let startingMotion = false;
 
 function list(id, lines) {
   byId(id).replaceChildren(...lines.map((line) => {
     const row = document.createElement("li");
     row.textContent = line;
+    return row;
+  }));
+}
+
+function motionSummary(motion) {
+  const trace = motion.result;
+  byId("motion-start").disabled = startingMotion || motion.remaining > 0;
+  if (!startingMotion) {
+    byId("motion-progress").textContent = motion.remaining ? `Capturing · ${motion.remaining}s remaining`
+      : trace ? "Capture complete" : "";
+  }
+  list("motion-lines", trace?.lines || []);
+  list("motion-controls", (trace?.controls || []).map(([at, control]) => `${at.toFixed(3)}s · ${control}`));
+  const peaks = trace?.peaks || [];
+  byId("motion-peaks").hidden = peaks.length === 0;
+  byId("motion-rows").replaceChildren(...peaks.map(([at, raw, sent, queue]) => {
+    const row = document.createElement("tr");
+    for (const value of [at.toFixed(3), raw?.join(" / ") ?? "Generated", sent.join(" / "), queue?.toFixed(2) ?? "—"]) {
+      const cell = document.createElement("td");
+      cell.textContent = value;
+      row.append(cell);
+    }
     return row;
   }));
 }
@@ -34,6 +57,7 @@ async function refresh() {
     byId("diagnostic-report").disabled = false;
     list("timings", status.timings);
     list("input-history", status.inputs.slice().reverse());
+    motionSummary(status.motion || { remaining: 0, result: null });
   } catch {
     byId("connection").textContent = "Waiting for the Pi connection";
   } finally {
@@ -48,12 +72,37 @@ byId("capture").addEventListener("click", () => {
 refresh();
 setInterval(refresh, 1000);
 
+byId("motion-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (startingMotion || byId("motion-start").disabled) return;
+  startingMotion = true;
+  byId("motion-start").disabled = true;
+  byId("motion-progress").textContent = "Starting capture…";
+  const form = event.currentTarget;
+  try {
+    const response = await fetch(form.action, { method: "POST", body: new URLSearchParams(new FormData(form)),
+      signal: AbortSignal.timeout(3000) });
+    if (!response.ok) throw new Error("Capture unavailable");
+  } catch {
+    byId("motion-progress").textContent = "Could not start the capture. Refresh the dashboard and try again.";
+  } finally {
+    startingMotion = false;
+    byId("motion-start").disabled = false;
+    refresh();
+  }
+});
+
 byId("diagnostic-report").addEventListener("click", () => {
   if (!latestStatus) return;
-  const { connection, received, written, queue_waits, timings, inputs } = latestStatus;
+  const { connection, received, written, queue_waits, timings, inputs, motion } = latestStatus;
+  const trace = motion?.result;
+  const movement = trace ? ["", "10-second motion trace", ...trace.lines,
+    "Largest movement reports · time | receiver X/Y | desktop X/Y | queue time",
+    ...trace.peaks.map(([at, raw, sent, queue]) => `${at.toFixed(3)}s | ${raw?.join("/") ?? "generated"} | ${sent.join("/")} | ${queue === null ? "—" : `${queue.toFixed(2)}ms`}`),
+    "Logitech button events", ...trace.controls.map(([at, control]) => `${at.toFixed(3)}s · ${control}`)] : [];
   const report = ["HWAC mouse bridge", connection, `Receiver reports · ${received}`,
     `Desktop writes · ${written}`, `Queue waits · ${queue_waits}`, ...timings,
-    "Recent input", ...inputs, ""].join("\n");
+    "Recent input", ...inputs, ...movement, ""].join("\n");
   const url = URL.createObjectURL(new Blob([report], { type: "text/plain" }));
   const link = document.createElement("a");
   link.href = url;

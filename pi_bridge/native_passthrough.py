@@ -199,6 +199,7 @@ def relay_mapped_mouse(usb, endpoint, fd, stop, counts, repeat):
     packet_size = int.from_bytes(endpoint[4:6], "little")
     pending = Queue(maxsize=MOUSE_QUEUE_SIZE)
     timing = MotionTiming()
+    debug = getattr(repeat.state, "motion_debug", None)
     queue_waits = 0
     repeat.state.native_timing = timing
     repeat.state.report_counts = counts
@@ -219,6 +220,8 @@ def relay_mapped_mouse(usb, endpoint, fd, stop, counts, repeat):
                 except Full:
                     queue_waits += 1
                     repeat.state.queue_waits = queue_waits
+                    if debug is not None and debug.active is not None:
+                        debug.queue_wait(now)
                     # Bound the backlog while retaining every report in order.
                     while not stop.is_set():
                         try:
@@ -243,16 +246,25 @@ def relay_mapped_mouse(usb, endpoint, fd, stop, counts, repeat):
                 packet = received_at = None
             if stop.is_set():
                 break
+            receiver_packet, report_protocol = packet, repeat.report_protocol
             packet, generated = repeat.mouse_reports(packet, time.monotonic())
             if packet is not None:
                 submitted_at = time.monotonic()
                 write_exact(fd, packet)
+                completed_at = time.monotonic()
                 timing.submit_delays.append(submitted_at - received_at)
-                timing.gadget_delays.append(time.monotonic() - submitted_at)
+                timing.gadget_delays.append(completed_at - submitted_at)
                 counts[1] += 1
+                if debug is not None and debug.active is not None:
+                    debug.record(receiver_packet, packet, received_at, submitted_at, completed_at, report_protocol)
             if generated is not None and not stop.is_set():
+                capturing = debug is not None and debug.active is not None
+                if capturing:
+                    submitted_at = time.monotonic()
                 write_exact(fd, generated)
                 counts[1] += 1
+                if capturing:
+                    debug.record(None, generated, None, submitted_at, time.monotonic(), report_protocol)
     except OSError as error:
         if not stop.is_set():
             print(f"Mouse desktop write stopped: {error}", flush=True)

@@ -244,6 +244,12 @@ The **Hide the trigger** option clears the chosen bit in the captured Logitech b
 
 If movement stutters in native mapping mode, move the mouse continuously for a few seconds and stop the relay with Ctrl+C. The terminal prints recent receiver intervals, time spent before submitting to Windows, and desktop write durations as median, 95th percentile, and maximum. The mouse report queue wait count shows how often Windows forwarding fell behind the receiver during the run.
 
+For cursor jumps, open **Diagnostics → Motion trace** and select **Capture 10 seconds**. First try a smooth sweep without the mouse buttons held. Run a second capture while reproducing the jump, including G8 if the jump happens during repeat. **Download diagnostics** includes the trace, timing, peak X/Y reports, and any Logitech button transitions seen during the capture.
+
+- **Physical reports with changed X/Y** compares what arrived from the receiver with what the Pi sent to the desktop. Native motion keeps the receiver's counts unless a configured helper such as pull-down or cursor wiggle adds movement. Compare the generated motion count as well.
+- **Receiver motion gap** and **Desktop motion gap** report the timing of reports containing movement. The desktop timestamp marks a completed USB write on the Pi. Gaps over 100 ms are excluded from both interval summaries. Compare these with the queue delay to look for reports arriving in clusters on either side of the Pi.
+- The trace reports relative HID counts. If the reports match and the queue stays short, compare the active DPI profile in G HUB and Windows **Enhance pointer precision**. Hardware DPI up, down, or shift can change the receiver counts when its original assignment remains active on the mouse.
+
 Stop the service with Ctrl+C on the Pi. To remove the mouse interface from Windows, run `sudo bash pi_bridge/gadget.sh stop`. After reboot, rerun the gadget start, gadget ownership, and service launch steps.
 
 #### Use the native dashboard
@@ -312,7 +318,7 @@ From the repository root, run the Pi bridge tests:
 ```bash
 python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough \
   pi_bridge.test_functionfs_passthrough pi_bridge.test_native_repeat pi_bridge.test_mouse_profiles \
-  pi_bridge.test_release_update pi_bridge.test_dashboard_auth
+  pi_bridge.test_release_update pi_bridge.test_dashboard_auth pi_bridge.test_motion_debug
 bash -n pi_bridge/gadget.sh
 ```
 

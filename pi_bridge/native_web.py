@@ -13,9 +13,11 @@ def status_payload(state):
         ("Desktop write duration", timing.gadget_delays),
     )] if timing else []
     received, written = getattr(state, "report_counts", (0, 0))
+    debug = getattr(state, "motion_debug", None)
+    motion = debug.status() if debug is not None else {"remaining": 0, "result": None}
     return {"connection": state.status, "control": state.last_control or "Waiting for input",
             "pressed": state.last_pressed, "received": received, "written": written,
-            "queue_waits": state.queue_waits, "timings": timings, "inputs": tuple(state.input_history)}
+            "queue_waits": state.queue_waits, "timings": timings, "inputs": tuple(state.input_history), "motion": motion}
 
 
 def options(values, selected):
@@ -158,6 +160,20 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
       <div><dt>Queue waits</dt><dd id="queue-waits">{current['queue_waits']}</dd></div>
     </dl>
     <ul class="timings" id="timings"></ul>
+    <details id="motion-trace"><summary>Motion trace</summary>
+      <form id="motion-form" action="/diagnostics/motion" method="post" class="checks">
+        <input type="hidden" name="csrf" value="{csrf}">
+        <button id="motion-start" type="submit">Capture 10 seconds</button>
+      </form>
+      <p>Move the mouse steadily, then reproduce the jump if it happens. Motion gaps over 100 ms are excluded from the timing summary.</p>
+      <p id="motion-progress" role="status"></p><ul id="motion-lines" class="timings"></ul>
+      <div class="mouse-table" id="motion-peaks" hidden><table>
+        <caption>Largest movement reports in HID counts</caption>
+        <thead><tr><th>Desktop submit (s)</th><th>Receiver X/Y</th><th>Desktop X/Y</th><th>Queue time (ms)</th></tr></thead>
+        <tbody id="motion-rows"></tbody>
+      </table></div>
+      <ul id="motion-controls" class="timings" aria-label="Logitech button events"></ul>
+    </details>
     <details><summary>Recent input</summary><ol id="input-history" class="timings"></ol></details>
     <p class="checks"><button type="button" id="diagnostic-report" disabled>Download diagnostics</button></p>
     <div class="test-row"><h3>CPS test</h3>
