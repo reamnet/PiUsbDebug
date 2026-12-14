@@ -23,11 +23,12 @@ function desktopUsbStatus(link) {
 
 function motionSummary(motion) {
   const trace = motion.result;
-  byId("motion-start").disabled = startingMotion || motion.remaining > 0;
+  byId("motion-start").disabled = startingMotion || motion.remaining > 0 || motion.processing;
   if (!startingMotion) {
     byId("motion-progress").textContent = motion.remaining ? `Capturing · ${motion.remaining}s remaining`
-      : trace ? "Capture complete" : "";
+      : motion.processing ? "Summarizing capture…" : trace ? "Capture complete" : "";
   }
+  motionGraphs.setCapture(trace?.id);
   list("motion-lines", trace?.lines || []);
   list("motion-controls", (trace?.controls || []).map(([at, control]) => `${at.toFixed(3)}s · ${control}`));
   const peaks = trace?.peaks || [];

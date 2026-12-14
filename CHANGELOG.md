@@ -1,5 +1,9 @@
 # Changelog
 
+## PiUsbDebug v3.0.9
+
+- Added graphs and JSON download for 10-second mouse captures. Compare receiver and desktop movement, scroll, button activity, report counts, and USB timing. Captures stay in bounded memory, and the browser draws the graphs on demand.
+
 ## PiUsbDebug v3.0.8
 
 - Added an option to activate native Logitech pull-down while the repeat-click binding is held, including between clicks. The hold-to-pause button also applies to repeat-triggered pull-down.

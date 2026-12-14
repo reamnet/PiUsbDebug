@@ -1,4 +1,4 @@
-"""Capture receiver and desktop motion reports for a short diagnostic window."""
+"""Capture receiver and desktop mouse reports for a short diagnostic window."""
 
 from collections import deque
 from dataclasses import dataclass
@@ -11,6 +11,7 @@ from .timing import MotionTiming
 
 CAPTURE_SECONDS = 10
 MAX_REPORTS = 16000
+MAX_VENDOR_REPORTS = 4096
 IDLE_GAP = 0.100
 
 
@@ -29,7 +30,8 @@ class Capture:
         self.start, self.end = now, now + CAPTURE_SECONDS
         self.reports = deque(maxlen=MAX_REPORTS)
         self.controls = deque(maxlen=64)
-        self.lost = self.queue_waits = 0
+        self.vendor = deque(maxlen=MAX_VENDOR_REPORTS)
+        self.lost = self.lost_vendor = self.queue_waits = 0
         self.helpers = [name for name, enabled in (("pull-down", settings.pull_down), ("cursor wiggle", settings.wiggle))
                         if settings.armed and enabled]
 
@@ -38,21 +40,28 @@ class MotionDebug:
     def __init__(self, layout):
         self.layout = layout
         self.active = None
+        self.completed = None
+        self.processing = False
+        self.capture_id = 0
         self.result = None
         self.lock = threading.Lock()
 
     def start(self, state, _value):
         now = time.monotonic()
         with self.lock:
-            if self.active is not None and now < self.active.end:
+            if self.processing or (self.active is not None and now < self.active.end):
                 raise ValueError("The motion capture is already running.")
             self.active = Capture(now, state.settings)
+            self.capture_id += 1
+            self.completed = None
             self.result = None
 
     def record(self, receiver, desktop, received_at, submitted_at, completed_at, report_protocol):
+        capture = self.active
+        if capture is None or not capture.start <= submitted_at < capture.end:
+            return
         with self.lock:
-            capture = self.active
-            if capture is not None and capture.start <= submitted_at < capture.end:
+            if capture is self.active:
                 capture.lost += len(capture.reports) == MAX_REPORTS
                 capture.reports.append(Report(receiver, desktop, received_at, submitted_at, completed_at, report_protocol))
 
@@ -62,26 +71,86 @@ class MotionDebug:
             if capture is not None and capture.start <= received_at < capture.end:
                 capture.queue_waits += 1
 
-    def control(self, description, now):
+    def control(self, description, now, *, receiver, desktop):
         with self.lock:
             capture = self.active
             if capture is not None and capture.start <= now < capture.end:
-                capture.controls.append((round(now - capture.start, 3), description))
+                if description:
+                    capture.controls.append((round(now - capture.start, 3), description))
+                capture.lost_vendor += len(capture.vendor) == MAX_VENDOR_REPORTS
+                capture.vendor.append((self.elapsed_us(capture, now), receiver, desktop))
 
     def status(self):
         with self.lock:
             capture = self.active
             if capture is None:
-                return {"remaining": 0, "result": self.result}
+                return {"remaining": 0, "processing": self.processing, "result": self.result}
             remaining = capture.end - time.monotonic()
             if remaining > 0:
                 return {"remaining": ceil(remaining), "result": None}
             self.active = None
-        result = summarize(self.layout, capture)
+            self.processing = True
+        try:
+            result = {**summarize(self.layout, capture), "id": self.capture_id}
+        except Exception:
+            with self.lock:
+                self.processing = False
+            raise
         with self.lock:
-            if self.active is None and self.result is None:
-                self.result = result
+            self.result = result
+            self.completed = capture
+            self.processing = False
         return {"remaining": 0, "result": result}
+
+    @staticmethod
+    def elapsed_us(capture, timestamp):
+        return round((timestamp - capture.start) * 1_000_000)
+
+    def timeline(self, vendor_buttons):
+        """Decode a frozen capture only when the dashboard requests its graphs."""
+        with self.lock:
+            capture, capture_id = self.completed, self.capture_id
+        if capture is None:
+            return None
+
+        axis_names = ("x", "y", "wheel", "pan")
+        axes = tuple(self.layout.axes.get(name) for name in axis_names)
+        buttons, mouse_bits = timeline_buttons(self.layout.buttons)
+        vendor_buttons, vendor_bits = timeline_buttons(vendor_buttons)
+
+        def decode(packet):
+            if packet is None or not self.layout.matches(packet):
+                return None
+            bits = int.from_bytes(packet, "little")
+            return (*(axis.read(bits) if axis is not None else None for axis in axes), mouse_bits(bits))
+
+        reports = []
+        for report in capture.reports:
+            raw = sent = None
+            if report.report_protocol:
+                sent = decode(report.desktop)
+                raw = sent if report.receiver == report.desktop else decode(report.receiver)
+            reports.append((self.elapsed_us(capture, report.received_at) if report.received_at is not None else None,
+                            self.elapsed_us(capture, report.submitted_at), self.elapsed_us(capture, report.completed_at),
+                            raw, sent))
+        return {"id": capture_id, "duration_us": CAPTURE_SECONDS * 1_000_000,
+                "report_columns": ("receiver_us", "submit_us", "complete_us", "receiver", "desktop"),
+                "input_columns": (*axis_names, "buttons"), "buttons": buttons,
+                "vendor_columns": ("read_us", "receiver_buttons", "desktop_buttons"),
+                "vendor_buttons": vendor_buttons,
+                "reports": reports, "vendor": [(at, vendor_bits(raw), vendor_bits(sent))
+                                              for at, raw, sent in capture.vendor], "trimmed": capture.lost,
+                "vendor_trimmed": capture.lost_vendor}
+
+
+def timeline_buttons(buttons):
+    # Normalize report positions to small masks that JavaScript can read exactly.
+    masks = {name: 1 << index for index, name in enumerate(buttons)}
+    if masks == buttons:
+        mask = sum(masks.values())
+        return masks, lambda bits: bits & mask
+    pairs = tuple((raw, masks[name]) for name, raw in buttons.items())
+    return masks, lambda bits: sum(mask for raw, mask in pairs if bits & raw)
 
 
 class MotionSamples:

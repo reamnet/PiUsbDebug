@@ -210,6 +210,7 @@ class NativeRepeat:
         buttons = decode_buttons(report)
         if buttons is None:
             return report
+        description = ""
         changes = self.vendor_buttons ^ buttons
         if changes:
             description = ", ".join(
@@ -218,10 +219,8 @@ class NativeRepeat:
             )
             self.record_control(description, next((name for name, (bit, _, _) in TRIGGERS.items()
                                                    if changes & buttons & bit), ""))
-            debug = getattr(self.state, "motion_debug", None)
-            if debug is not None and debug.active is not None:
-                debug.control(description, time.monotonic())
         self.vendor_buttons = buttons
+        forwarded = buttons
         settings = self.state.settings
         if self.report_protocol and settings.armed and buttons:
             override = settings.pull_pause_override
@@ -234,7 +233,11 @@ class NativeRepeat:
                     suppress = name in settings.button_map or (settings.enabled and settings.suppress
                                                                and settings.trigger == name)
                 if suppress:
+                    forwarded &= ~bit
                     report = report[:position] + bytes([report[position] & ~mask]) + report[position + 1:]
+        debug = getattr(self.state, "motion_debug", None)
+        if debug is not None and debug.active is not None:
+            debug.control(description, time.monotonic(), receiver=buttons, desktop=forwarded)
         return report
 
     def advance(self, now):
@@ -537,11 +540,13 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
     assets_dir = Path(__file__).with_name("web")
     assets = {f"/assets/{name}": (kind, (assets_dir / name).read_bytes()) for name, kind in (
         ("native.css", "text/css; charset=utf-8"), ("native.js", "text/javascript; charset=utf-8"),
+        ("motion_graphs.js", "text/javascript; charset=utf-8"),
     )}
     password_file = filename.with_name("web-password")
     password = DashboardPassword(password_file, lan_password(password_file)) if listen != "127.0.0.1" else None
     validate_layout(state.settings, layout)
-    routes = {"/api/status": lambda: status_payload(state), "/api/settings": lambda: asdict(state.settings)}
+    routes = {"/api/status": lambda: status_payload(state), "/api/settings": lambda: asdict(state.settings),
+              "/api/motion-timeline": lambda: state.motion_debug.timeline({name: bit for name, (bit, _, _) in TRIGGERS.items()})}
     extra_options = {}
     if menu is not None:
         menu.native_ready = True

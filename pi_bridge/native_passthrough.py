@@ -247,7 +247,10 @@ def relay_mapped_mouse(usb, endpoint, fd, stop, counts, repeat):
             if stop.is_set():
                 break
             receiver_packet, report_protocol = packet, repeat.report_protocol
-            packet, generated = repeat.mouse_reports(packet, time.monotonic())
+            now = time.monotonic()
+            capture = debug.active if debug is not None else None
+            capturing = capture is not None and now < capture.end
+            packet, generated = repeat.mouse_reports(packet, now)
             if packet is not None:
                 submitted_at = time.monotonic()
                 write_exact(fd, packet)
@@ -255,10 +258,9 @@ def relay_mapped_mouse(usb, endpoint, fd, stop, counts, repeat):
                 timing.submit_delays.append(submitted_at - received_at)
                 timing.gadget_delays.append(completed_at - submitted_at)
                 counts[1] += 1
-                if debug is not None and debug.active is not None:
+                if capturing:
                     debug.record(receiver_packet, packet, received_at, submitted_at, completed_at, report_protocol)
             if generated is not None and not stop.is_set():
-                capturing = debug is not None and debug.active is not None
                 if capturing:
                     submitted_at = time.monotonic()
                 write_exact(fd, generated)

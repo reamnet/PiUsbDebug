@@ -60,6 +60,7 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>HWAC Mouse Bridge</title>
   <link rel="stylesheet" href="/assets/native.css">
+  <script src="/assets/motion_graphs.js" defer></script>
   <script src="/assets/native.js" defer></script>
 </head>
 <body>
@@ -168,13 +169,27 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
     </dl>
     <p id="desktop-usb"></p>
     <ul class="timings" id="timings"></ul>
-    <details id="motion-trace"><summary>Motion trace</summary>
+    <details id="motion-trace"><summary>Motion trace and input graphs</summary>
       <form id="motion-form" action="/diagnostics/motion" method="post" class="checks">
         <input type="hidden" name="csrf" value="{csrf}">
         <button id="motion-start" type="submit">Capture 10 seconds</button>
       </form>
       <p>Move the mouse steadily, then reproduce the jump if it happens. Motion gaps over 100 ms are excluded from the timing summary.</p>
       <p id="motion-progress" role="status"></p><ul id="motion-lines" class="timings"></ul>
+      <div id="motion-graph-tools" hidden>
+        <button type="button" id="motion-graph-load">Show graphs</button>
+        <p id="motion-graph-status" role="status"></p>
+      </div>
+      <div id="motion-graph" hidden>
+        <div class="profile-row">
+          <div class="graph-view"><label for="motion-graph-view">Graph</label><select id="motion-graph-view"></select></div>
+          <button type="button" id="motion-graph-download">Download capture (JSON)</button>
+        </div>
+        <canvas id="motion-graph-plot" aria-label="Mouse capture time series" role="img"></canvas>
+        <div class="graph-legend" id="motion-graph-legend"></div>
+        <label>Inspect time<input type="range" id="motion-graph-time" min="0" value="0"></label>
+        <output id="motion-graph-values" for="motion-graph-time"></output>
+      </div>
       <div class="mouse-table" id="motion-peaks" hidden><table>
         <caption>Largest movement reports in HID counts</caption>
         <thead><tr><th>Desktop submit (s)</th><th>Receiver X/Y</th><th>Desktop X/Y</th><th>Queue time (ms)</th></tr></thead>
