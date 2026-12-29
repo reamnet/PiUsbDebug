@@ -1,4 +1,4 @@
-"""Switch an existing installer-managed v3.0.10 Pi between main and the test commit."""
+"""Install or undo a detached test, or rejoin main at the verified stable release."""
 
 import fcntl
 import json
@@ -45,11 +45,24 @@ def compatible_native():
 
 
 def switch(action, candidate):
-    require(action in ("install", "rollback"), "Choose install or rollback.")
+    require(action in ("install", "rollback", "return-to-main"), "Unknown operation.")
     require(re.fullmatch("[0-9a-f]{40}", candidate), "Supply the verified full commit ID.")
     install = action == "install"
-    require(git("rev-parse", "refs/heads/main") == BASE, "Local main must still be at v3.0.10.")
-    require(git("rev-parse", "HEAD") == (BASE if install else candidate), "Unexpected checkout revision.")
+    rejoin = action == "return-to-main"
+    previous = git("rev-parse", "HEAD")
+    main = git("rev-parse", "refs/heads/main")
+    if rejoin:
+        # The bootstrap fetches both refs from the official URL and pins the published SHA.
+        require(main in (BASE, candidate), "Unexpected local main revision.")
+        require(git("rev-parse", "refs/piusbdebug/update/release^{commit}") == candidate,
+                "Published tag does not match the verified commit.")
+        require(git("show", "HEAD:pi_bridge/VERSION") == "v3.0.11", "Expected a detached v3.0.11 test.")
+        git("merge-base", "--is-ancestor", BASE, previous)
+        git("merge-base", "--is-ancestor", previous, candidate)
+        git("merge-base", "--is-ancestor", candidate, "refs/piusbdebug/update/main")
+    else:
+        require(main == BASE, "Local main must still be at v3.0.10.")
+        require(previous == (BASE if install else candidate), "Unexpected checkout revision.")
     require(git("branch", "--show-current") == ("main" if install else ""), "Unexpected checkout branch.")
     require(not git("status", "--porcelain"), "Save local changes before switching.")
     require(git("show", f"{candidate}:pi_bridge/VERSION") == "v3.0.11", "Wrong candidate version.")
@@ -58,7 +71,7 @@ def switch(action, candidate):
     require((CONFIG / "web-password").read_bytes().strip(), "Expected an existing dashboard credential.")
     for name in (NATIVE, "web-password", "dashboard-auth.json"):
         require(not (CONFIG / name).is_symlink(), f"Unexpected link for {name}.")
-    if install:
+    if install or rejoin:
         service("is-active")
     backup = Path(tempfile.mkdtemp(prefix=f"piusbdebug-before-{action}-", dir=REPO.parent))
     print(f"Private recovery directory: {backup}", flush=True)
@@ -68,11 +81,17 @@ def switch(action, candidate):
     try:
         shutil.copytree(CONFIG, backup / "hwac-pi", symlinks=True)
         (backup / "HEAD").write_text(git("rev-parse", "HEAD") + "\n")
-        require(not git("status", "--porcelain"), "Checkout changed during shutdown.")
-        converted = None if install else compatible_native()
+        require(not git("status", "--porcelain") and git("rev-parse", "HEAD") == previous
+                and git("branch", "--show-current") == ("main" if install else ""),
+                "Checkout changed during shutdown.")
+        converted = compatible_native() if action == "rollback" else None
         if install:
             git("switch", "--detach", candidate)
         else:
+            if rejoin:
+                # Local fetch refuses non-fast-forwards and branches checked out elsewhere.
+                # Never put the v3.0.10 parser over v3.0.11 settings, even briefly.
+                git("fetch", "--no-tags", ".", f"{candidate}:refs/heads/main")
             git("switch", "main")
         switched = True
         if converted is not None:
@@ -93,14 +112,14 @@ def switch(action, candidate):
             if install:
                 git("switch", "main")
             else:
-                git("switch", "--detach", candidate)
-        if install:
+                git("switch", "--detach", previous)
+        if install or (rejoin and git("rev-parse", "HEAD") == previous and not git("status", "--porcelain")):
             service("start")
         raise
     finally:
         if pending is not None:
             pending.unlink(missing_ok=True)
-    if not install:
+    if action == "rollback":
         # Keep the policy in the private snapshot only. A later upgrade
         # should never inadvertently reactivate password-free access.
         (CONFIG / "dashboard-auth.json").unlink(missing_ok=True)
@@ -110,7 +129,7 @@ def switch(action, candidate):
 
 def main():
     require(os.geteuid() == 0 and sys.version_info >= (3, 10), "Use sudo and Python 3.10+.")
-    require(len(sys.argv) == 3, "Expected install or rollback and the candidate commit.")
+    require(len(sys.argv) == 3, "Expected install, rollback or return-to-main and the pinned commit.")
     os.umask(0o077)
     fd = os.open("/run/lock/piusbdebug-install.lock", os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "a") as lock:

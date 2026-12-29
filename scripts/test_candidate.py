@@ -115,6 +115,29 @@ assert MouseHistory(config / 'settings.native-repeat.history.json', state).enabl
             assert candidate.git("rev-parse", "HEAD") == old
         print("PASS stable updater preflight against disposable release metadata")
 
+        earlier = "ebffb1b3630cb687960b7cc2dd60cb4cf9dc73d0"
+        candidate.switch("install", earlier)
+        native.write_text(json.dumps(data))
+        policy.write_text(json.dumps({"authentication_required": False}))
+        before = snapshot()
+        service.reset_mock()
+        try:
+            candidate.switch("return-to-main", earlier)
+        except SystemExit as error:
+            assert "Published tag" in str(error)
+        else:
+            raise AssertionError("Wrong release accepted")
+        service.assert_not_called()
+        candidate.switch("return-to-main", commit)
+        assert candidate.git("rev-parse", "HEAD") == commit
+        assert candidate.git("branch", "--show-current") == "main"
+        assert not candidate.git("status", "--porcelain")
+        assert [call.args[0] for call in service.call_args_list] == ["is-active", "stop", "start"]
+        assert snapshot() == before
+        parse()
+        assert updater.clean_head() == commit
+        print("PASS detached checkpoint → stable main with policy and gesture preserved")
+
 
 if __name__ == "__main__":
     with TemporaryDirectory() as folder:
