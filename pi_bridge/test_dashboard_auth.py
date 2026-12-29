@@ -95,3 +95,73 @@ class DashboardPasswordTests(unittest.TestCase):
             self.assertEqual(dashboard.credentials, basic_credentials(current))
             self.assertEqual(lan_password(path), current)
             self.assertEqual(list(Path(folder).iterdir()), [path])
+
+    def test_network_access_policy_persists_and_restores_same_credentials(self):
+        def bind(*args, **kwargs):
+            nonlocal port
+            # Exercise the network policy on a loopback address only.
+            server = serve(*args, **kwargs)
+            port = server.server_port
+            return server
+
+        def request(path, data=None, auth=False, origin=None):
+            client = http.client.HTTPConnection("127.0.0.2", port, timeout=3)
+            headers = {"Authorization": basic_credentials(secret).decode()} if auth else {}
+            if origin:
+                headers["Origin"] = origin
+            try:
+                client.request("POST" if data else "GET", path, urlencode(data) if data else None, headers)
+                response = client.getresponse()
+                return response.status, response.read().decode()
+            finally:
+                client.close()
+
+        def token(auth=False):
+            return re.search(r'name="csrf" value="([^"]+)"', request("/account", auth=auth)[1])[1]
+
+        port = None
+        with TemporaryDirectory() as folder, patch("pi_bridge.native_repeat.serve", side_effect=bind):
+            config = Path(folder) / "settings.native-repeat.json"
+            credentials = config.with_name("web-password")
+            secret = lan_password(credentials)
+            policy = config.with_name("dashboard-auth.json")
+            mouse = mouse_report(C547_DESCRIPTOR, 16)
+
+            def run():
+                return repeat_settings(config, 0, mouse, listen="127.0.0.2")
+
+            routes = ("/", "/api/settings", "/api/access", "/api/motion-live?cursor=x",
+                      "/api/mouse-history", "/assets/native.js")
+            with run():
+                for path in routes:
+                    self.assertEqual(request(path)[0], 401)
+                form = {"csrf": token(True), "current_password": secret, "access": "disable"}
+                self.assertEqual(request("/access", form, True)[0], 400)
+                form["isolated"] = "yes"
+                self.assertEqual(request("/access", dict(form, current_password="bad"), True)[0], 400)
+                with patch("pi_bridge.dashboard_auth.os.fsync", side_effect=OSError()):
+                    self.assertEqual(request("/access", form, True)[0], 500)
+                self.assertEqual(request("/")[0], 401)
+                self.assertEqual(request("/access", form, True)[0], 303)
+                self.assertEqual(policy.stat().st_mode & 0o777, 0o600)
+                self.assertIn("Authentication disabled", request("/")[1])
+            with run() as repeat:
+                for path in routes:
+                    self.assertEqual(request(path)[0], 200)
+                self.assertIn("false", request("/api/access")[1])
+                self.assertEqual(request("/", {"operation": "pause", "csrf": "wrong"})[0], 403)
+                form.update(csrf=token(), access="enable")
+                pause = {"operation": "pause", "csrf": form["csrf"]}
+                self.assertEqual(request("/", pause, origin="http://foreign.example")[0], 403)
+                self.assertEqual(request("/", pause)[0], 303)
+                self.assertFalse(repeat.state.settings.armed)
+                self.assertEqual(request("/access", form)[0], 303)
+                self.assertEqual(request("/", pause)[0], 401)
+                self.assertEqual(request("/api/settings", auth=True)[0], 200)
+            with run():
+                self.assertEqual(request("/")[0], 401)
+                self.assertIn("true", request("/api/access", auth=True)[1])
+            self.assertEqual(lan_password(credentials), secret)
+            for invalid in ("{", "null", '{"authentication_required":0}', '{"authentication_required":"false"}'):
+                policy.write_text(invalid)
+                self.assertTrue(DashboardPassword(credentials, secret).enabled)

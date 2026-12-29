@@ -71,7 +71,7 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
     {'<a href="/mice">Mouse models</a>' if mouse_menu else ''}
     <a href="#bindings">Bindings</a><a href="#remap">Remapping</a><a href="#motion">Movement</a>
     <a href="#profiles">Profiles</a><a href="#diagnostics">Diagnostics</a>
-    {'<a href="/account">Change password</a>' if password_link else ''}
+    {'<a href="/account">Password &amp; access</a>' if password_link else ''}
   </nav>
   <p class="hardware">Raspberry Pi · C547</p>
 </aside>

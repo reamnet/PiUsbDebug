@@ -140,3 +140,5 @@ textarea { resize: vertical; font-family: "IBM Plex Mono", ui-monospace, monospa
   .metrics dd { font-size: 1.15rem; }
 }
 @media (prefers-reduced-motion: reduce) { :root { scroll-behavior: auto; } }
+.access-warning { padding: 1rem; background: #45231d; border: 2px solid #ff9969; border-radius: .6rem; color: #ffe0cb; }
+.access-warning a { font-weight: bold; }

@@ -555,6 +555,7 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
     extra_options = {}
     if menu is not None:
         menu.native_ready = True
+        menu.password_link = password is not None
         assets.update(menu.assets())
         routes.update(menu.routes(state))
         extra_options = menu.web_options()

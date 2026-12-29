@@ -25,7 +25,7 @@ from .bridge import (
     BUTTONS, INPUT_BUTTONS, LOGITECH_BUTTONS, REPORT_SIZE, SCROLL_ACTIONS, WHEEL_DIRECTIONS,
     MouseBridge, Settings, pressed_buttons,
 )
-from .dashboard_auth import DashboardPassword, basic_credentials, render_account
+from .dashboard_auth import ACCESS_WARNING, DashboardPassword, basic_credentials, render_account
 from .logitech_controls import LogitechControls
 from .receiver_info import usb_receiver_info
 from .timing import MotionTiming
@@ -490,7 +490,15 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
     pages = {"/": (render, update), **(pages or {})}
     changeable_password = isinstance(password, DashboardPassword)
     if changeable_password:
-        pages["/account"] = (render_account, password.change)
+        def account(state, csrf, notice):
+            return render_account(state, csrf, notice, enabled=password.enabled)
+
+        def access(state, csrf, notice):
+            return render_account(state, csrf, notice, enabled=password.enabled, access=True)
+
+        pages["/account"] = (account, password.change)
+        pages["/access"] = (access, password.access)
+        json_routes = {**json_routes, "/api/access": lambda: {"authentication_required": password.enabled}}
     if max_form_fields is None:
         max_form_fields = len(fields(Settings)) + len(INPUT_BUTTONS) + len(WHEEL_DIRECTIONS)
     fixed_credentials = basic_credentials(password) if password and not changeable_password else None
@@ -515,7 +523,10 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
             self.wfile.write(body)
 
         def respond(self, code, page, notice=""):
-            self.send_content(code, "text/html; charset=utf-8", page(state, csrf, notice).encode())
+            body = page(state, csrf, notice)
+            if changeable_password and not password.enabled:
+                body = re.sub(r"<main[^>]*>", lambda m: m[0] + ACCESS_WARNING, body, count=1)
+            self.send_content(code, "text/html; charset=utf-8", body.encode())
 
         def allowed(self, *, post=False):
             host = self.headers.get("Host", "")
@@ -529,7 +540,7 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
             if not valid or (post and self.headers.get("Origin") not in (None, f"http://{host}")):
                 self.send_error(403)
                 return False
-            credentials = password.credentials if changeable_password else fixed_credentials
+            credentials = password.credentials if changeable_password and password.enabled else fixed_credentials
             if credentials is not None and not secrets.compare_digest(self.headers.get("Authorization", "").encode(), credentials):
                 self.send_response(401)
                 self.send_header("WWW-Authenticate", 'Basic realm="HWAC", charset="UTF-8"')
@@ -561,6 +572,7 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
                 self.send_error(404)
 
         def do_POST(self):
+            nonlocal csrf
             if not self.allowed(post=True):
                 return
             if self.path not in pages:
@@ -579,6 +591,8 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
                     self.send_error(403)
                     return
                 after_reply = handle(state, value)
+                if changeable_password and self.path == "/access":
+                    csrf = secrets.token_urlsafe(32)
             except ValueError as error:
                 self.respond(400, page, str(error) or "Settings rejected.")
                 return

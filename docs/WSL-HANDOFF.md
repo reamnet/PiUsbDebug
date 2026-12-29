@@ -21,3 +21,7 @@ Pending at baseline — live feed, opt-in LAN access, multi-press control, simul
 ## Live capture checkpoint
 
 100 Pi tests and syntax checks passed. GET /api/motion-live?cursor=… returns changed bucket replacements, bounded to 200/300/400 bins. Capture tokens reset stale cursors. The first reader decodes retained reports, then all clients share incremental processing. Browser qualification pending.
+
+## Network access checkpoint
+
+101 Pi tests passed. Native, mouse library and custom dashboards share the same credential and separate dashboard-auth.json. The operator must supply the password to change access. Missing policy keeps network sign-in enabled. Local SSH mode remains unchanged. Rerunning the installer keeps the service policy in place and never imports a password-free policy from another account.
