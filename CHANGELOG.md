@@ -1,5 +1,12 @@
 # Changelog
 
+## PiUsbDebug v3.0.11 (unreleased)
+
+- Watch native mouse diagnostics during timed or rolling captures. Visible graphs refresh about once a second. Several dashboards can inspect the same capture independently. Stop to review the summary and download raw JSON.
+- Network sign-in remains enabled by default. **Password & access** allows an operator to disable it explicitly and restore it with the retained password. **Use password-free access only on an isolated trusted network. Anyone who can reach the dashboard has full control.**
+- Added an optional multi-press toggle for native pull-down. Choose a physical button or G6–G9, press count and total time window. The gesture starts disabled, respects Pause automation and requires release of held activation triggers before movement starts.
+- Existing profiles load with the gesture off. No credential reset or migration of portable mouse profiles is required.
+
 ## PiUsbDebug v3.0.10
 
 - Added 10-, 30-, and 60-second input captures, delayed starts, and a rolling window that can be stopped to inspect the most recent input.

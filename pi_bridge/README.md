@@ -282,7 +282,9 @@ If movement stutters in native mapping mode, move the mouse continuously for a f
 
 For cursor jumps, open **Diagnostics → Motion trace and input graphs**. Choose a 10-, 30-, or 60-second **Capture window** and select **Start capture**. To give yourself time to get ready, enter a **Start delay** of up to 3,600 seconds. **Start rolling** keeps the most recent selected window until you select **Stop**. Both modes run on the Pi when the dashboard tab is closed. A service restart clears the raw capture. **Download diagnostics** includes the trace, timing, peak X/Y reports, and recent Logitech button transitions seen during the capture.
 
-Select **Show graphs** after the capture. Switch between X/Y movement, vertical and horizontal scroll, button presses (including G6–G9), report counts, and USB timing. The graph uses 50–150 ms buckets based on capture length. Movement shows the largest signed report per bucket, timing shows the maximum delay, and scroll shows the net counts. Use the time slider to read the receiver and desktop values for a bucket. **Download capture (JSON)** exports the ungrouped input samples, generated reports, and timing in microseconds. The Pi keeps one bounded capture in memory and decodes the graph data only when requested. The dashboard draws the graphs in the browser.
+Graphs appear automatically during a capture while this panel is open and on screen. They refresh about once per second. Switching tabs or collapsing the panel pauses graph requests. Reopen it to catch up without stopping the capture. Each browser can choose its own view. Live time is relative to the displayed window, with a partial bucket at the right edge.
+
+After a timed capture ends or you stop rolling, select **Show graphs** to inspect the final capture. Switch between X/Y movement, vertical and horizontal scroll, button presses (including G6–G9), report counts, and USB timing. The graph uses 50–150 ms buckets based on capture length. Movement shows the largest signed report per bucket, timing shows the maximum delay, and scroll shows the net counts. Use the time slider to read the receiver and desktop values for a bucket. **Download capture (JSON)** exports the ungrouped input samples, generated reports, and timing in microseconds. The Pi keeps one bounded capture in memory and decodes the graph data only when requested. The dashboard draws the graphs in the browser.
 
 Open **Diagnostics → Lifetime mouse totals** and select **Enable lifetime logging** to keep report and queue-wait totals across reboots. The daily graph contains the most recent 30 UTC days with activity. The Pi samples the existing counters every minute and saves changes at most every five minutes during normal operation, plus at a clean shutdown. Use **Download lifetime totals (JSON)** to export the daily and all-time aggregates. A sudden power loss can lose the updates since the most recent save.
 
@@ -360,11 +362,15 @@ From the repository root, run the Pi bridge tests:
 ```bash
 python3 -m unittest pi_bridge.test_bridge pi_bridge.test_gadgetfs_probe pi_bridge.test_native_passthrough \
   pi_bridge.test_functionfs_passthrough pi_bridge.test_native_repeat pi_bridge.test_mouse_profiles \
-  pi_bridge.test_release_update pi_bridge.test_dashboard_auth pi_bridge.test_motion_debug
+  pi_bridge.test_release_update pi_bridge.test_dashboard_auth pi_bridge.test_motion_debug pi_bridge.test_mouse_history
 bash -n pi_bridge/gadget.sh
 ```
 
 The tests cover HID packet generation, button ownership, settings, profile portability, simulated GadgetFS and FunctionFS report forwarding, and release application in a temporary Git checkout. USB enumeration, receiver compatibility, and latency still require a physical Pi 4 and desktop.
+
+### Local dashboard simulation
+
+Run `python3 -m scripts.simulate_dashboard` from the repository root and open [the simulated dashboard](http://127.0.0.1:8876/#diagnostics). It binds to loopback, creates temporary settings and generates synthetic C547 input without accessing USB. Add `--auth` to test password controls. Press Ctrl+C to stop. The [WSL handoff](../docs/WSL-HANDOFF.md) describes browser tests, benchmarks and outstanding hardware checks.
 
 ### Publish a PiUsbDebug release
 

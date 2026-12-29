@@ -16,7 +16,7 @@ Python 3.14.4, Node 26, g++, libusb and Git are local. Recreate ignored dependen
 
 install-pi.sh manages the root checkout and hwac-native service. mouse_runtime selects native FunctionFS C547 or portable settings.mouse-library.json profiles. native_passthrough queues physical input separately from desktop writes. native_repeat owns native mappings, settings.native-repeat.json and the web context. service.serve handles HTTP, CSRF and authentication. MotionDebug retains bounded raw data and freezes it for summary/export. MouseHistory checkpoints optional counters separately. ReleaseUpdater checks stable tags, verifies a clean fast-forward and stages managed restarts. Keep the release VERSION aligned with the published tag until release preparation.
 
-Pending at baseline — live feed, opt-in LAN access, multi-press control, simulator, qualification and release notes.
+Local checkpoints on this branch include 2f5a1ee (baseline), 0dafd3f (graphs), 640591d (network access), 67e3c7e (toggle) and a331b1c (qualification). Use `git log --oneline main..HEAD` for the complete list.
 
 ## Live capture checkpoint
 
@@ -44,6 +44,8 @@ artifacts/dev/bin/python -m scripts.test_dashboard
 artifacts/dev/bin/python -m scripts.benchmark_graphs
 artifacts/dev/bin/python -m scripts.simulate_dashboard
 ```
+
+For the background preview started during migration, `artifacts/dashboard.pid` and `artifacts/dashboard.log` identify the local simulator. Check the PID and command before stopping it with SIGINT. A WSL shutdown may clear the process.
 
 The demo listens on http://127.0.0.1:8876/#diagnostics using the existing local-only access mode. Choose **Motion trace and input graphs** and **Start rolling**. Try **G9** with the default three presses to use the simulated G9 bursts. Ctrl+C stops a foreground demo. Add `--auth --port 8877` to exercise network sign-in on loopback with user hwac and the temporary password file printed at startup. The simulator uses disposable settings, synthetic movement, button and scroll reports, and simulated timings. It omits hardware, managed updates and the device library. Test suites cover those backends with mocks and temporary repositories.
 
