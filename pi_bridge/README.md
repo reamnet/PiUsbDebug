@@ -8,6 +8,8 @@ USB mouse or receiver ── USB-A ──> Raspberry Pi 4 ── USB-C data ─�
                                Browser dashboard
 ```
 
+**Testing v3.0.11 on an existing v3.0.10 Pi?** Follow the [pinned candidate upgrade, acceptance and rollback procedure](../docs/PI-3.0.11-TEST.md). The normal installer follows main.
+
 ## Install the native Logitech bridge
 
 On Raspberry Pi OS, open an SSH shell on the Pi. Stop any foreground bridge with Ctrl+C. Download the installer and run it:
@@ -29,9 +31,9 @@ Sign in as `hwac` and select **Password & access** in the sidebar. Enter your cu
 
 ### Optional password-free network access
 
-**Warning — Every device that can reach a password-free dashboard has full control, including changing mouse behavior, reading captures and requesting software updates.** Use only on a dedicated isolated network. Restrict TCP 8765 to trusted operator devices with firewall rules. Exclude guests and untrusted Wi-Fi clients. Never expose the dashboard through public routes or port forwarding. HTTP does not encrypt passwords or data. Prefer loopback with SSH on shared networks.
+**Warning — Every device that can reach a password-free dashboard has full control, including changing mouse behavior, reading captures and requesting software updates.** Use only on a dedicated isolated network. Restrict TCP 8765 to trusted operator devices with firewall rules. Exclude guests and untrusted Wi-Fi clients. Never expose the dashboard through public routes or port forwarding. [HTTP Basic without TLS](https://www.rfc-editor.org/rfc/rfc7617#section-4) does not encrypt credentials. The dashboard also sends settings and captures over plain HTTP. Origin and form-token checks cannot restrict direct clients on a password-free network. An eligible update can interrupt USB and restart the service. The existing updater still requires a published stable tag matching the version on a clean, fast-forwardable main checkout. Prefer loopback with SSH on shared networks.
 
-Network sign-in remains required by default on new and upgraded systems. In **Password & access**, enter the current password, confirm isolation and choose **Disable authentication**. To restore sign-in, enter the retained password and choose **Enable authentication**. Changes apply immediately. Reload other tabs after a switch to obtain a fresh form token. Host, origin and form-token checks still apply. Changing either access policy or password always requires the current password.
+Network sign-in remains required by default on new and upgraded systems. Use the Pi IP address to change access. In password-free mode use the receiving IP, the system hostname or its local .local name. Arbitrary DNS aliases are rejected. In **Password & access**, enter the current password, confirm isolation and choose **Disable authentication**. To restore sign-in, enter the retained password and choose **Enable authentication**. Changes apply immediately. Live tabs refresh their warning and form token on the next successful poll. Reload stale forms after a switch. Host, origin and form-token checks still apply. Changing either access policy or password always requires the current password.
 
 The service stores `dashboard-auth.json` beside `web-password`, independently of mouse profiles, exports and backups. Only `{"authentication_required": false}` opts out. Missing or invalid policy defaults to sign-in. To recover locally, remove the policy and restart the bridge during a maintenance window. The network API exposes the current boolean at `/api/access` under the same policy as the dashboard. The original SSH-only 127.0.0.1 listener retains its local access behavior.
 

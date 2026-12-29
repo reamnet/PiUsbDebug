@@ -1,6 +1,6 @@
 # PiUsbDebug local handoff
 
-Work in Ubuntu WSL2 in ~/projects/PiUsbDebug on local/v3.0.11. Keep changes local until explicitly authorized. No Pi installer, gadget setup, real receiver operations, service changes, pushes or releases in this workflow.
+Use the repository root in Ubuntu WSL2 on local/v3.0.11. Only publication of the qualified candidate branch is authorized. Leave main, release tags, GitHub releases and physical equipment unchanged. See the [physical qualification guide](PI-3.0.11-TEST.md) for operator-run commands.
 
 ## Verified baseline · 2026-12-29
 
@@ -14,13 +14,13 @@ Python 3.14.4, Node 26, g++, libusb and Git are local. Recreate ignored dependen
 
 ## Architecture
 
-install-pi.sh manages the root checkout and hwac-native service. mouse_runtime selects native FunctionFS C547 or portable settings.mouse-library.json profiles. native_passthrough queues physical input separately from desktop writes. native_repeat owns native mappings, settings.native-repeat.json and the web context. service.serve handles HTTP, CSRF and authentication. MotionDebug retains bounded raw data and freezes it for summary/export. MouseHistory checkpoints optional counters separately. ReleaseUpdater checks stable tags, verifies a clean fast-forward and stages managed restarts. Keep the release VERSION aligned with the published tag until release preparation.
+install-pi.sh manages the root checkout and hwac-native service. mouse_runtime selects native FunctionFS C547 or portable settings.mouse-library.json profiles. native_passthrough queues physical input separately from desktop writes. native_repeat owns native mappings, settings.native-repeat.json and the web context. service.serve handles HTTP, CSRF and authentication. MotionDebug retains bounded raw data and freezes it for summary/export. MouseHistory checkpoints optional counters separately. ReleaseUpdater checks stable tags, verifies a clean fast-forward and stages managed restarts. VERSION is prepared for v3.0.11. A matching stable tag and publication remain pending.
 
-Local checkpoints on this branch include 2f5a1ee (baseline), 0dafd3f (graphs), 640591d (network access), 67e3c7e (toggle) and a331b1c (qualification). Use `git log --oneline main..HEAD` for the complete list.
+Local checkpoints on this branch include 2f5a1ee (baseline), 0dafd3f (graphs), 640591d (network access), 67e3c7e (toggle) a331b1c (qualification) and 7d2c04c (initial notes). Use `git log --oneline main..HEAD` for the complete list.
 
 ## Live capture checkpoint
 
-100 Pi tests and syntax checks passed. GET /api/motion-live?cursor=… returns changed bucket replacements, bounded to 200/300/400 bins. Capture tokens reset stale cursors. The first reader decodes retained reports, then all clients share incremental processing. Browser qualification pending.
+100 Pi tests and syntax checks passed. GET /api/motion-live?cursor=… returns changed bucket replacements, bounded to 200/300/400 bins. Capture tokens reset stale cursors. The first reader decodes retained reports, then all clients share incremental processing.
 
 ## Network access checkpoint
 
@@ -42,10 +42,12 @@ scripts/test-firmware.sh
 artifacts/dotnet/dotnet run --project tests/HWAutoClick.Tests
 artifacts/dev/bin/python -m scripts.test_dashboard
 artifacts/dev/bin/python -m scripts.benchmark_graphs
+artifacts/dev/bin/python -m scripts.benchmark_graphs 60 10800 4
+artifacts/dev/bin/python -m scripts.test_candidate
 artifacts/dev/bin/python -m scripts.simulate_dashboard
 ```
 
-For the background preview started during migration, `artifacts/dashboard.pid` and `artifacts/dashboard.log` identify the local simulator. Check the PID and command before stopping it with SIGINT. A WSL shutdown may clear the process.
+The release rehearsal uses a temporary clone, mocked service calls and a disposable upstream. Run it with main at the original baseline and the candidate branch checked out. A simulator left running from an earlier checkout serves its original loaded code. Start a new one on a free port for each revision.
 
 The demo listens on http://127.0.0.1:8876/#diagnostics using the existing local-only access mode. Choose **Motion trace and input graphs** and **Start rolling**. Try **G9** with the default three presses to use the simulated G9 bursts. Ctrl+C stops a foreground demo. Add `--auth --port 8877` to exercise network sign-in on loopback with user hwac and the temporary password file printed at startup. The simulator uses disposable settings, synthetic movement, button and scroll reports, and simulated timings. It omits hardware, managed updates and the device library. Test suites cover those backends with mocks and temporary repositories.
 
@@ -61,8 +63,13 @@ Accelerated Python 3.14 WSL2 x86-64 run. Each process generated three window len
 
 The capture loop alone used 1.22–1.25 ms CPU per simulated second. The first reader after inactivity can incur a full retained-window decode. Identical receiver and desktop packets are decoded once. Additional readers share the cache. Browser memory for live data is limited by the bucket count. Raw JSON export after stopping still scales with the bounded capture size.
 
+### Final review and extended run
+
+The release review added a guard against delayed writes across access changes, stricter open-mode host and policy checks, serialized raw exports, exact-boundary and idle backfill handling, and a rollback helper. The browser test now closes all tabs and verifies new reports after reconnecting. The v3.0.10 loader rejects new gesture keys even within profiles. Code-only rollback after saving settings is unsafe.
+
+In the extended WSL2 run, four simulated readers requested the 60 s window once per second for three simulated hours, starting after a full window. The process generated 10.8 million mouse reports. After the mouse ring reached 96,000 entries and the slower vendor ring filled at 24,576, peak RSS held at 53.9 MiB through the end. Live bins stayed at or below 400. First read cost 289 ms CPU and 48,750 JSON bytes. Subsequent first-reader updates averaged 5.24 ms and 1,131 bytes. The other three clients at the same sample point added 0.19 ms CPU combined. This accelerated benchmark excludes HTTP and USB scheduling. It cannot establish Pi input latency.
+
 ### Remaining work after explicit authorization
 
-- Qualify on Pi 4 Model B with Raspberry Pi OS, C547 and a desktop. Compare high-speed and full-speed USB, idle and busy input latency, queue waits, CPU and memory with graphs closed/open and two clients. Include first load during a 60 s rolling capture, G HUB control traffic, button ownership, release, emergency pause, disconnect and replug.
-- Check actual installed service upgrades, password retention and isolated-network access, custom profile switching, history across reboot, and update flow. No hardware tests, Pi installation, deployment or restart have been performed here.
-- Recheck GitHub main and releases before integrating. v3.0.11 follows the existing patch release sequence. The release notes are a draft in CHANGELOG.md. VERSION stays v3.0.10 until release preparation. Resolve the release version before tagging. No push, tag or publication is authorized.
+- Run the [Pi acceptance checklist](PI-3.0.11-TEST.md) and record physical evidence, including the initial graph backfill under load. No physical qualification is claimed.
+- Recheck GitHub main and stable releases before integration. Roll the test Pi back to clean main before using the normal installer or updater. Obtain separate authorization before integration or stable publication.
