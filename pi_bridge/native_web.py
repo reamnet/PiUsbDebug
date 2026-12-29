@@ -181,7 +181,7 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
         <button id="motion-rolling" type="submit" name="capture_action" value="rolling">Start rolling</button>
         <button id="motion-stop" type="submit" name="capture_action" value="stop" formnovalidate hidden>Stop</button>
       </form>
-      <p>Timed capture ends automatically. Rolling capture keeps the selected window and makes it available when you stop.</p>
+      <p>Timed capture ends automatically. Live graphs update while this panel is visible. Stop rolling to inspect and download the latest window.</p>
       <p id="motion-progress" role="status"></p><ul id="motion-lines" class="timings"></ul>
       <div id="motion-graph-tools" hidden>
         <button type="button" id="motion-graph-load">Show graphs</button>

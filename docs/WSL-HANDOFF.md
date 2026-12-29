@@ -17,3 +17,7 @@ Python 3.14.4, Node 26, g++, libusb and Git are local. Recreate ignored dependen
 install-pi.sh manages the root checkout and hwac-native service. mouse_runtime selects native FunctionFS C547 or portable settings.mouse-library.json profiles. native_passthrough queues physical input separately from desktop writes. native_repeat owns native mappings, settings.native-repeat.json and the web context. service.serve handles HTTP, CSRF and authentication. MotionDebug retains bounded raw data and freezes it for summary/export. MouseHistory checkpoints optional counters separately. ReleaseUpdater checks stable tags, verifies a clean fast-forward and stages managed restarts. Keep the release VERSION aligned with the published tag until release preparation.
 
 Pending at baseline — live feed, opt-in LAN access, multi-press control, simulator, qualification and release notes.
+
+## Live capture checkpoint
+
+100 Pi tests and syntax checks passed. GET /api/motion-live?cursor=… returns changed bucket replacements, bounded to 200/300/400 bins. Capture tokens reset stale cursors. The first reader decodes retained reports, then all clients share incremental processing. Browser qualification pending.

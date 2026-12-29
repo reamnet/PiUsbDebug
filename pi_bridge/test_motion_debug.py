@@ -149,3 +149,50 @@ class MotionDebugTests(unittest.TestCase):
         timeline = self.debug.timeline({"G8": 1})
         self.assertEqual([report[0] for report in timeline["reports"]], [500_000, 9_000_000])
         self.assertEqual([report[0] for report in timeline["vendor"]], [500_000, 9_000_000])
+
+    def test_live_partial_replacements_independent_clients_and_export(self):
+        vendor = {"G8": TRIGGERS["G8"][0]}
+        packet = self.packet(-12, 2, buttons=1, wheel=2)
+        self.clock.return_value = 100.02
+        self.debug.record(packet, packet, 100.001, 100.002, 100.003, True)
+        self.debug.control("", 100.01, receiver=vendor["G8"], desktop=0)
+        first = self.debug.live(vendor)
+        self.assertEqual(first["bins"][0]["vendor:G8"], [1, 0])
+        self.assertEqual(first["bins"][0]["timing"], [1, 1])
+        self.assertEqual(self.debug.live(vendor, first["cursor"])["bins"], {})
+        self.debug.record(packet, packet, 100.011, 100.012, 100.013, True)
+        change = self.debug.live(vendor, first["cursor"])
+        self.assertFalse(change["reset"])
+        self.assertEqual(first["bins"][0]["reports"], [1, 1])
+        row = change["bins"][0]
+        self.assertEqual(row["reports"], [2, 2])
+        self.assertEqual(row["wheel"], [4, 4])
+        self.assertEqual(row["x"], [-12, -12])
+        self.assertEqual(row["button:Left"], [1, 1])
+        self.assertEqual(self.debug.live(vendor)["bins"], change["bins"])
+        self.finish()
+        self.assertIsNone(self.debug.live(vendor))
+        self.assertEqual(len(self.debug.timeline(vendor)["reports"]), 2)
+
+    def test_live_rolling_windows_idle_expiry_and_restart(self):
+        self.finish()
+        cursor = ""
+        for duration in (10, 30, 60):
+            self.debug.start(self.state, {"capture_action": "rolling", "capture_seconds": duration,
+                                          "capture_delay": 1}.get)
+            self.assertIsNone(self.debug.live({}))
+            start = self.debug.active.start
+            packet = self.packet(5)
+            for i in range(duration * 100):
+                at = start + i / 100
+                self.debug.record(packet, packet, at, at, at, True)
+            self.clock.return_value = start + duration
+            page = self.debug.live({}, cursor)
+            self.assertTrue(page["reset"])
+            self.assertLessEqual(len(page["bins"]), 400)
+            cursor = page["cursor"]
+            self.clock.return_value += duration + 1
+            self.assertEqual(self.debug.live({}, cursor)["bins"], {})
+            self.assertEqual(self.debug.live({})["bins"], {})
+            self.debug.stop()
+            self.debug.status()

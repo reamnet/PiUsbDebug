@@ -21,17 +21,82 @@ const motionGraphs = (() => {
   const format = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format;
   let captureId, capture, series, names;
 
+  const panel = document.getElementById("motion-trace");
+  let visible = false;
+  let pending = false;
+  let generation = 0;
+  const bins = new Map();
+
+  new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; }).observe(panel);
+
   function setCapture(id) {
-    if (captureId === id) return;
+    if (captureId === id) {
+      if (id === "live") refreshLive();
+      return;
+    }
+    generation++;
+    bins.clear();
     captureId = id;
     capture = null;
     chart.hidden = true;
     element("tools").hidden = id === undefined;
     load.hidden = load.disabled = false;
     status.textContent = "";
+    element("download").hidden = id === "live";
+    if (id === "live") {
+      load.hidden = true;
+      refreshLive();
+    }
+  }
+
+  function populate(mouse, vendor) {
+    const options = Object.entries(views).map(([key, [label]]) => new Option(label, key));
+    for (const [kind, buttons] of [["button", mouse], ["vendor", vendor]]) {
+      for (const name of buttons) options.push(new Option(`${name} button presses`, `${kind}:${name}`));
+    }
+    select.replaceChildren(...options);
+  }
+
+  async function refreshLive() {
+    if (pending || document.hidden || !panel.open || !visible) return;
+    const requested = generation;
+    pending = true;
+    try {
+      const response = await fetch("/api/motion-live?cursor=" + encodeURIComponent(capture?.cursor || ""),
+        { signal: AbortSignal.timeout(5000) });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (!data || generation !== requested) return;
+      const follow = !capture || time.value === time.max;
+      if (data.reset) {
+        bins.clear();
+        const previous = select.value;
+        populate(data.buttons, data.vendor);
+        if ([...select.options].some(option => option.value === previous)) select.value = previous;
+      }
+      for (const index of bins.keys()) if (index < data.first) bins.delete(index);
+      for (const [index, row] of Object.entries(data.bins)) bins.set(Number(index), row);
+      binUs = data.width;
+      capture = { ...data, duration_us: (data.last - data.first + 1) * binUs };
+      chart.hidden = false;
+      status.textContent = "Live · time relative to visible window" +
+        (data.trimmed.some(Boolean) ? " · raw samples trimmed" : "");
+      time.max = data.last - data.first;
+      if (follow) time.value = time.max;
+      selectView();
+    } catch {
+      if (generation === requested) status.textContent = "Live graph disconnected. Retrying…";
+    } finally {
+      pending = false;
+    }
   }
 
   function plotData(data, key) {
+    if (data.cursor) {
+      const empty = ["x", "y", "wheel", "pan", "timing"].includes(key) ? null : 0;
+      return [0, 1].map(side => Array.from({ length: data.last - data.first + 1 },
+        (_, i) => bins.get(data.first + i)?.[key]?.[side] ?? empty));
+    }
     const count = Math.ceil(data.duration_us / binUs);
     const values = [Array(count).fill(null), Array(count).fill(null)];
     const bin = (stamp) => Math.max(0, Math.min(count - 1, Math.floor(stamp / binUs)));
@@ -180,11 +245,7 @@ const motionGraphs = (() => {
       if (data?.id !== requested) throw new Error("Capture changed");
       capture = data;
       binUs = Math.max(50_000, Math.ceil(data.duration_us / 20_000_000) * 50_000);
-      const options = Object.entries(views).map(([key, [label]]) => new Option(label, key));
-      for (const [kind, buttons] of [["button", data.buttons], ["vendor", data.vendor_buttons]]) {
-        for (const name of Object.keys(buttons)) options.push(new Option(`${name} button presses`, `${kind}:${name}`));
-      }
-      select.replaceChildren(...options);
+      populate(Object.keys(data.buttons), Object.keys(data.vendor_buttons));
       time.value = "0";
       chart.hidden = false;
       load.hidden = true;

@@ -481,7 +481,7 @@ def update_settings(state, value):
 
 
 def serve(state, port, *, render=render_page, update=update_settings, listen="127.0.0.1",
-          password=None, assets=None, json_routes=None, pages=None, max_form_bytes=4096, max_form_fields=None):
+          password=None, assets=None, json_routes=None, query_routes=None, pages=None, max_form_bytes=4096, max_form_fields=None):
     if listen != "127.0.0.1" and not password:
         raise ValueError("A web password is required for network access.")
     csrf = secrets.token_urlsafe(32)
@@ -501,7 +501,7 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
             super().setup()
 
         def log_request(self, code="-", size="-"):
-            if self.path not in ("/api/status", "/api/mouse-input", "/api/update") or code != 200:
+            if self.path.partition("?")[0] not in ("/api/motion-live", "/api/status", "/api/mouse-input", "/api/update") or code != 200:
                 super().log_request(code, size)
 
         def send_content(self, code, content_type, body):
@@ -547,6 +547,14 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
                 self.respond(200, pages[path][0], "Settings saved." if query else "")
             elif self.path in assets:
                 self.send_content(200, *assets[self.path])
+            elif query_routes and path in query_routes:
+                try:
+                    params = parse_qs(query, max_num_fields=8)
+                except ValueError:
+                    self.send_error(400)
+                    return
+                data = query_routes[path](params)
+                self.send_content(200, "application/json", json.dumps(data, separators=(",", ":")).encode())
             elif self.path in json_routes:
                 self.send_content(200, "application/json", json.dumps(json_routes[self.path]()).encode())
             else:

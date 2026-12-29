@@ -1,0 +1,110 @@
+"""Shared, demand-driven summaries. Only HTTP readers take the graph lock."""
+
+from itertools import islice
+import secrets
+import threading
+import time
+
+
+class LiveGraph:
+    def __init__(self, duration):
+        self.token = secrets.token_hex(12)
+        self.lock = threading.Lock()
+        self.width = {10: 50000, 30: 100000, 60: 150000}[duration]
+        self.capacity = duration * 1000000 // self.width
+        self.reports = self.vendor = self.revision = 0
+        self.bins = {}
+        self.previous = {}
+
+    def read(self, debug, capture, vendor_buttons, cursor):
+        with self.lock:
+            # Copy only new references under the writer lock. Decode outside it.
+            with debug.lock:
+                now = time.monotonic()
+                if debug.active is not capture or not capture.start <= now < capture.end:
+                    return None
+                start = capture.start
+                reports = list(islice(reversed(capture.reports), capture.report_count - self.reports))
+                vendor = list(islice(reversed(capture.vendor), capture.vendor_count - self.vendor))
+                counts = capture.report_count, capture.vendor_count
+                trimmed = capture.lost, capture.lost_vendor
+            last = int((now - start) * 1000000) // self.width
+            first = max(0, last - self.capacity + 1)
+            self.revision += 1
+            for index in tuple(self.bins):
+                if index < first:
+                    del self.bins[index]
+
+            def bucket(at):
+                index = min(last, max(0, int((at - start) * 1000000) // self.width))
+                if index < first:
+                    return None
+                if index not in self.bins:
+                    self.bins[index] = [0, {}]
+                row = self.bins[index]
+                if row[0] != self.revision:
+                    # A previous response may still be serializing on another thread.
+                    row[1] = {key: pair.copy() for key, pair in row[1].items()}
+                    row[0] = self.revision
+                return row[1]
+
+            def presses(row, kind, side, bits, mapping):
+                key = kind, side
+                changed = bits & ~self.previous.get(key, 0)
+                self.previous[key] = bits
+                if row is not None and changed:
+                    for name, mask in mapping.items():
+                        if changed & mask:
+                            add(row, kind + name, side, 1)
+
+            layout = debug.layout
+            axes = [(name, axis) for name, axis in layout.axes.items() if name in ("x", "y", "wheel", "pan")]
+            for report in reversed(reports):
+                submit = report.submitted_at
+                read = report.received_at
+                row = bucket(submit)
+                if row is not None:
+                    if read is not None:
+                        peak(row, "timing", 0, round((submit - read) * 1000, 3))
+                    peak(row, "timing", 1, round((report.completed_at - submit) * 1000, 3))
+                for side, at, packet in ((0, read, report.receiver), (1, report.completed_at, report.desktop)):
+                    if at is None:
+                        continue
+                    row = bucket(at)
+                    if row is not None:
+                        add(row, "reports", side, 1)
+                    if report.report_protocol and packet is not None and layout.matches(packet):
+                        bits = int.from_bytes(packet, "little")
+                        presses(row, "button:", side, bits & layout.button_mask, layout.buttons)
+                        if row is not None:
+                            for name, axis in axes:
+                                record = peak if name in ("x", "y") else add
+                                record(row, name, side, axis.read(bits))
+            for at, raw, sent in reversed(vendor):
+                row = bucket(at)
+                presses(row, "vendor:", 0, raw, vendor_buttons)
+                presses(row, "vendor:", 1, sent, vendor_buttons)
+            self.reports, self.vendor = counts
+            token, _, number = cursor.partition(".")
+            since = int(number) if token == self.token and number.isascii() and number.isdigit() and len(number) < 20 else 0
+            if since > self.revision - 1:
+                since = 0
+            # Each changed bin replaces its previous value, including partial bins.
+            return {"cursor": f"{self.token}.{self.revision}", "reset": not since,
+                    "width": self.width, "first": first, "last": last,
+                    "buttons": list(layout.buttons), "vendor": list(vendor_buttons), "trimmed": trimmed,
+                    "bins": {i: row for i, (rev, row) in self.bins.items() if rev > since}}
+
+
+def add(row, key, side, value):
+    if key not in row:
+        row[key] = [0, 0]
+    row[key][side] += value
+
+
+def peak(row, key, side, value):
+    if key not in row:
+        row[key] = [None, None]
+    old = row[key][side]
+    if old is None or abs(value) > abs(old):
+        row[key][side] = value

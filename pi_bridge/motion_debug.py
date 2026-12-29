@@ -7,6 +7,7 @@ from math import ceil
 import threading
 import time
 
+from .live_graph import LiveGraph
 from .timing import MotionTiming
 
 CAPTURE_SECONDS = 10
@@ -35,6 +36,8 @@ class Capture:
         self.end = float("inf") if rolling else start + duration
         scale = duration // CAPTURE_SECONDS
         self.reports = deque(maxlen=MAX_REPORTS * scale)
+        self.graph = LiveGraph(duration)
+        self.report_count = self.vendor_count = 0
         self.controls = deque(maxlen=64)
         self.vendor = deque(maxlen=MAX_VENDOR_REPORTS * scale)
         self.queue_waits = deque(maxlen=self.reports.maxlen)
@@ -105,6 +108,7 @@ class MotionDebug:
                 if len(capture.reports) == capture.reports.maxlen:
                     capture.last_lost = capture.reports[0].submitted_at
                     capture.lost += not capture.rolling or capture.last_lost >= submitted_at - capture.duration
+                capture.report_count += 1
                 capture.reports.append(Report(receiver, desktop, received_at, submitted_at, completed_at, report_protocol))
 
     def queue_wait(self, received_at):
@@ -122,7 +126,12 @@ class MotionDebug:
                 if len(capture.vendor) == capture.vendor.maxlen:
                     capture.last_vendor_lost = capture.vendor[0][0]
                     capture.lost_vendor += not capture.rolling or capture.last_vendor_lost >= now - capture.duration
+                capture.vendor_count += 1
                 capture.vendor.append((now, receiver, desktop))
+
+    def live(self, vendor_buttons, cursor=""):
+        capture = self.active
+        return capture.graph.read(self, capture, vendor_buttons, cursor) if capture else None
 
     def status(self):
         with self.lock:

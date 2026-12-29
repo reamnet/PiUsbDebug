@@ -35,7 +35,7 @@ function motionSummary(motion) {
     if (motion.starts_in) message = `Capture starts in ${motion.starts_in}s`;
     byId("motion-progress").textContent = message;
   }
-  motionGraphs.setCapture(trace?.id);
+  motionGraphs.setCapture(motion.rolling || motion.remaining ? "live" : trace?.id);
   list("motion-lines", trace?.lines || []);
   list("motion-controls", (trace?.controls || []).map(([at, control]) => `${at.toFixed(3)}s · ${control}`));
   const peaks = trace?.peaks || [];

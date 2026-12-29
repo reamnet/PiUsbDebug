@@ -547,8 +547,10 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
     password_file = filename.with_name("web-password")
     password = DashboardPassword(password_file, lan_password(password_file)) if listen != "127.0.0.1" else None
     validate_layout(state.settings, layout)
+    vendor_bits = {name: bit for name, (bit, _, _) in TRIGGERS.items()}
+    queries = {"/api/motion-live": lambda params: state.motion_debug.live(vendor_bits, params.get("cursor", [""])[0])}
     routes = {"/api/status": lambda: status_payload(state), "/api/settings": lambda: asdict(state.settings),
-              "/api/motion-timeline": lambda: state.motion_debug.timeline({name: bit for name, (bit, _, _) in TRIGGERS.items()}),
+              "/api/motion-timeline": lambda: state.motion_debug.timeline(vendor_bits),
               "/api/mouse-history": history.status}
     extra_options = {}
     if menu is not None:
@@ -567,7 +569,7 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
     with serve(state, port, listen=listen, password=password, assets=assets, max_form_bytes=196608,
                render=render,
                update=lambda state, value: update_repeat_settings(state, value, layout),
-               json_routes=routes, **extra_options) as server:
+               json_routes=routes, query_routes=queries, **extra_options) as server:
         web = threading.Thread(target=server.serve_forever, daemon=True)
         history_stop = threading.Event()
         logger = threading.Thread(target=history.run, args=(history_stop,), daemon=True, name="mouse-history")
