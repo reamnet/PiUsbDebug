@@ -148,3 +148,16 @@ class ReleaseApplicationTests(unittest.TestCase):
         self.updater.finish()
         self.assertEqual(source.read_text(), "v3.0.0\nEdit after download\n")
         self.assertIn("local PiUsbDebug checkout changes", self.updater.result)
+
+    def test_candidate_checkout_and_mismatched_version_cannot_install(self):
+        self.git(self.checkout, "switch", "--detach", "HEAD")
+        self.updater.prepare("v3.0.1")
+        self.assertFalse(self.stop.is_set())
+        self.assertIn("main", self.updater.result)
+        self.git(self.checkout, "switch", "main")
+        self.git(self.origin, "tag", "v3.0.2")
+        self.latest.return_value = "v3.0.2"
+        self.updater.prepare("v3.0.2")
+        self.assertFalse(self.stop.is_set())
+        self.assertIn("does not match", self.updater.result)
+        self.assertEqual(self.profile.read_bytes(), self.saved_g8)

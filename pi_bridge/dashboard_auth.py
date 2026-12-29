@@ -41,10 +41,13 @@ class DashboardPassword:
         self.policy = filename.with_name("dashboard-auth.json")
         self.enabled = True
         try:
-            data = json.loads(self.policy.read_text())
-            if isinstance(data, dict) and data.keys() == {"authentication_required"}:
-                self.enabled = data["authentication_required"] is not False
-        except (OSError, ValueError):
+            # Accept exactly one explicit JSON false. Reject duplicate keys,
+            # numeric zero, truncated files and unexpected structures.
+            data = json.loads(self.policy.read_text(), object_pairs_hook=tuple)
+            if isinstance(data, tuple) and len(data) == 1:
+                key, value = data[0]
+                self.enabled = key != "authentication_required" or value is not False
+        except (OSError, ValueError, RecursionError):
             pass  # Existing installations and invalid configuration require login.
 
     def access(self, _state, value):

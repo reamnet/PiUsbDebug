@@ -1,5 +1,6 @@
 """Shared, demand-driven summaries. Only HTTP readers take the graph lock."""
 
+from bisect import bisect_right
 from itertools import islice
 import secrets
 import threading
@@ -28,8 +29,23 @@ class LiveGraph:
                 vendor = list(islice(reversed(capture.vendor), capture.vendor_count - self.vendor))
                 counts = capture.report_count, capture.vendor_count
                 trimmed = capture.lost, capture.lost_vendor
-            last = int((now - start) * 1000000) // self.width
+            # At an exact boundary the last completed bin still belongs to
+            # this window. Do not drop it in favor of an empty trailing bin.
+            elapsed = round((now - start) * 1000000)
+            last = max(0, elapsed - 1) // self.width
             first = max(0, last - self.capacity + 1)
+            # After an idle interval only the last known button state before
+            # the visible window is useful. Keep the latest valid packet for
+            # each side, even when a generated report followed a physical one.
+            cutoff = start + first * self.width / 1000000
+            if reports and reports[-1].completed_at < cutoff:
+                end = bisect_right(reports, -cutoff, key=lambda r: -r.completed_at)
+                for index in range(end, len(reports)):
+                    previous = reports[index]
+                    if (previous.report_protocol and previous.receiver is not None
+                            and debug.layout.matches(previous.receiver) and debug.layout.matches(previous.desktop)):
+                        del reports[index + 1:]
+                        break
             self.revision += 1
             for index in tuple(self.bins):
                 if index < first:

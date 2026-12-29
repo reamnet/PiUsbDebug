@@ -5,3 +5,14 @@ artifacts/
 *.user
 __pycache__/
 *.pyc
+
+# Private service state and local exports
+web-password
+dashboard-auth.json
+settings.native-repeat*.json
+settings.mouse-library.json
+settings.release-update.json
+hwac-mouse-capture.json
+hwac-mouse-lifetime.json
+.env
+.venv/

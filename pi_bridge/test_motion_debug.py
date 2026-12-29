@@ -235,3 +235,22 @@ class MotionDebugTests(unittest.TestCase):
         self.assertEqual(page["bins"][0]["reports"], [3, 3])
         self.assertTrue(self.debug.live({}, "unrelated.3")["reset"])
         self.assertEqual(self.debug.live({}, page["cursor"])["bins"], {})
+
+    def test_backfill_after_idle_preserves_edges_and_exact_window(self):
+        self.finish()
+        self.debug.start(self.state, {"capture_action": "rolling"}.get)
+        start = self.debug.active.start
+        held = self.packet(buttons=1)
+        for i in range(1000):
+            at = start + i / 1000
+            self.debug.record(held, held, at, at, at, True)
+        self.debug.record(None, held, None, start + 2, start + 2, True)
+        self.clock.return_value = start + 30
+        for offset in (20.001, 29.999):
+            at = start + offset
+            self.debug.record(held, held, at, at, at, True)
+        with patch.object(type(self.layout), "matches", return_value=True) as matches:
+            rows = self.debug.live({})["bins"]
+            self.assertLess(matches.call_count, 12)
+        self.assertEqual(list(rows), [400, 599])
+        self.assertNotIn("button:Left", rows[400])

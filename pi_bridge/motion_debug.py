@@ -111,7 +111,7 @@ class MotionDebug:
         if capture is None or not capture.start <= submitted_at < capture.end:
             return
         with self.lock:
-            if capture is self.active:
+            if capture is self.active and submitted_at < capture.end:
                 if len(capture.reports) == capture.reports.maxlen:
                     capture.last_lost = capture.reports[0].submitted_at
                     capture.lost += not capture.rolling or capture.last_lost >= submitted_at - capture.duration

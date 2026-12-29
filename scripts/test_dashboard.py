@@ -1,6 +1,7 @@
 """Optional Chromium end-to-end test. Run with the development venv."""
 
 import json
+import time
 
 from .simulate_dashboard import simulate
 
@@ -45,7 +46,17 @@ def run():
         count = len(requests)
         page.wait_for_timeout(1600)
         assert len(requests) == count
-        page.reload()
+        # With every page closed the simulator must keep receiving reports.
+        before = page.request.get(url + "/api/motion-live").json()
+        page.close()
+        assert not context.pages
+        time.sleep(2)
+        page = context.new_page()
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.goto(url)
+        after = page.request.get(url + "/api/motion-live?cursor=" + before["cursor"]).json()
+        assert not after["reset"] and after["last"] - before["last"] >= 35
+        assert sum(row.get("reports", [0])[0] for row in after["bins"].values()) > 150
         page.click("#motion-trace summary")
         expect(page.locator("#motion-graph")).to_be_visible()
         page.click("#motion-stop")

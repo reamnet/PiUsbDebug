@@ -486,6 +486,9 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
     if listen != "127.0.0.1" and not password:
         raise ValueError("A web password is required for network access.")
     csrf = secrets.token_urlsafe(32)
+    changes = threading.Lock()
+    export = threading.Lock()
+    hostname = socket.gethostname().lower()
     assets = assets or {}
     json_routes = json_routes or {}
     pages = {"/": (render, update), **(pages or {})}
@@ -537,6 +540,16 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
                 body = re.sub(r"<main[^>]*>", lambda m: m[0] + warning, body, count=1)
             self.send_content(code, "text/html; charset=utf-8", body.encode())
 
+        def local_host(self):
+            address = self.connection.getsockname()[0]
+            literal = f"[{address}]" if ":" in address else address
+            names = {literal, hostname, hostname.split(".")[0] + ".local"}
+            if address in ("127.0.0.1", "::1"):
+                names.add("localhost")
+            host = self.headers.get("Host", "").lower()
+            port = self.server.server_port
+            return any(host == f"{name}:{port}" or (port == 80 and host == name) for name in names)
+
         def allowed(self, *, post=False):
             host = self.headers.get("Host", "")
             if listen == "127.0.0.1":
@@ -546,10 +559,16 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
                 if self.server.server_port == 80:
                     port_suffix = f"(?:{port_suffix})?"
                 valid = re.fullmatch(r"(?:[a-zA-Z0-9_.-]+|\[[a-fA-F0-9:.]+\])" + port_suffix, host)
-            if not valid or (post and self.headers.get("Origin") not in (None, f"http://{host}")):
+            # In open mode do not trust arbitrary DNS aliases as dashboard origins.
+            open_access = changeable_password and not password.enabled
+            if open_access and not self.local_host():
+                valid = False
+            if (not valid or len(self.headers.get_all("Host", [])) != 1
+                    or (post and (len(self.headers.get_all("Origin", [])) > 1
+                                  or self.headers.get("Origin") not in (None, f"http://{host}")))):
                 self.send_error(403)
                 return False
-            credentials = password.credentials if changeable_password and password.enabled else fixed_credentials
+            credentials = password.credentials if changeable_password and not open_access else fixed_credentials
             if credentials is not None and not secrets.compare_digest(self.headers.get("Authorization", "").encode(), credentials):
                 self.send_response(401)
                 self.send_header("WWW-Authenticate", 'Basic realm="HWAC", charset="UTF-8"')
@@ -575,6 +594,11 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
                     return
                 data = query_routes[path](params)
                 self.send_content(200, "application/json", json.dumps(data, separators=(",", ":")).encode())
+            elif self.path == "/api/motion-timeline" and self.path in json_routes:
+                # The full frozen timeline can be tens of MiB in Python objects.
+                # Serialize exports without blocking status, live reads or Pause.
+                with export:
+                    self.send_content(200, "application/json", json.dumps(json_routes[self.path]()).encode())
             elif self.path in json_routes:
                 self.send_content(200, "application/json", json.dumps(json_routes[self.path]()).encode())
             else:
@@ -596,12 +620,19 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
                                 max_num_fields=max_form_fields)
                 def value(name, default=""):
                     return data.get(name, [default])[0]
-                if not secrets.compare_digest(value("csrf"), csrf):
-                    self.send_error(403)
-                    return
-                after_reply = handle(state, value)
-                if changeable_password and self.path == "/access":
-                    csrf = secrets.token_urlsafe(32)
+                # Recheck after reading a potentially slow form. Serialize access
+                # changes with writes so open requests cannot outlive re-enabling.
+                with changes:
+                    if not self.allowed(post=True):
+                        return
+                    if not secrets.compare_digest(value("csrf").encode(), csrf.encode()):
+                        self.send_error(403)
+                        return
+                    if changeable_password and self.path == "/access" and not self.local_host():
+                        raise ValueError("Use the Pi IP address to change dashboard access.")
+                    after_reply = handle(state, value)
+                    if changeable_password and self.path == "/access":
+                        csrf = secrets.token_urlsafe(32)
             except ValueError as error:
                 self.respond(400, page, str(error) or "Settings rejected.")
                 return
