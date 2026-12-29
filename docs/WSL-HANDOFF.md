@@ -25,3 +25,7 @@ Pending at baseline — live feed, opt-in LAN access, multi-press control, simul
 ## Network access checkpoint
 
 101 Pi tests passed. Native, mouse library and custom dashboards share the same credential and separate dashboard-auth.json. The operator must supply the password to change access. Missing policy keeps network sign-in enabled. Local SSH mode remains unchanged. Rerunning the installer keeps the service policy in place and never imports a password-free policy from another account.
+
+## Native toggle checkpoint
+
+104 Pi tests passed. Gesture configuration is stored in the native profile. Session overrides avoid USB-thread disk writes, never arm automation, and require a fresh activation after enabling. Default gesture is off. The portable custom mouse schema and PullDown.sample movement calculations remain unchanged.

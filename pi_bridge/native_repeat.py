@@ -49,6 +49,9 @@ class RepeatSettings:
     pull_angle: float = 3.0
     pull_pause_button: str = ""
     pull_pause_input: str = "mapping"
+    pull_toggle_button: str = ""
+    pull_toggle_count: int = 3
+    pull_toggle_ms: int = 600
     wiggle: bool = False
     profile: str = "Default"
     profiles: dict[str, dict] = field(default_factory=dict)
@@ -108,6 +111,10 @@ class RepeatSettings:
         if (self.pull_pause_button not in ("", *BUTTONS, *TRIGGERS)
                 or self.pull_pause_input not in tuple(PULL_PAUSE_INPUT)):
             raise ValueError("Select a supported pull-down pause button and input action.")
+        if (self.pull_toggle_button not in ("", *BUTTONS, *TRIGGERS)
+                or type(self.pull_toggle_count) is not int or not 2 <= self.pull_toggle_count <= 8
+                or type(self.pull_toggle_ms) is not int or not 100 <= self.pull_toggle_ms <= 5000):
+            raise ValueError("Select a toggle button, 2–8 presses and a 100–5,000 ms window.")
         if (not valid_profile_name(self.profile) or not isinstance(self.profiles, dict)
                 or len({self.profile, *self.profiles}) > 12):
             raise ValueError("Use up to 12 profiles with names of 1–40 printable characters.")
@@ -182,7 +189,9 @@ class NativeRepeat:
         self.next_press = 0
         self.release_at = 0
         self.release_gap = 0.004
-        self.settings = state.settings
+        self.configured = self.settings = state.settings
+        self.toggle_times = deque(maxlen=8)
+        self.vendor_presses = deque(maxlen=8)
         self.steps = self.settings.steps()
         self.step_index = 0
         self.wait_for_release = False
@@ -223,8 +232,13 @@ class NativeRepeat:
         self.vendor_buttons = buttons
         forwarded = buttons
         settings = self.state.settings
+        if settings.pull_toggle_button and self.report_protocol and settings.armed:
+            trigger = TRIGGERS.get(settings.pull_toggle_button)
+            if trigger and changes & buttons & trigger[0]:
+                self.vendor_presses.append((settings, time.monotonic()))
         if self.report_protocol and settings.armed and buttons:
-            override = settings.pull_pause_override
+            effective = self.settings if settings is self.configured else settings
+            override = effective.pull_pause_override
             for name, (bit, position, mask) in TRIGGERS.items():
                 if not buttons & bit:
                     continue
@@ -241,14 +255,40 @@ class NativeRepeat:
             debug.control(description, time.monotonic(), receiver=buttons, desktop=forwarded)
         return report
 
-    def advance(self, now):
-        settings = self.state.settings
+    def toggle_press(self, now):
+        # Only the mouse writer changes the runtime setting. No disk I/O or
+        # configuration lock on either USB thread.
+        settings = self.settings
+        while self.toggle_times and now - self.toggle_times[0] > settings.pull_toggle_ms / 1000:
+            self.toggle_times.popleft()
+        self.toggle_times.append(now)
+        if len(self.toggle_times) == settings.pull_toggle_count:
+            self.toggle_times.clear()
+            self.settings = replace(settings, pull_down=not settings.pull_down)
+            self.state.pull_override = (self.configured, self.settings)
+            self.pull.wait_for_release = True
+            self.record_control("Pull-down enabled" if self.settings.pull_down else "Pull-down disabled")
+
+    def advance(self, now, down=0):
+        configured = self.state.settings
+        changed = configured is not self.configured
+        previous = self.settings
+        if changed:
+            self.toggle_times.clear()
+            self.configured = self.settings = configured
+            self.state.pull_override = (None, None)
+        if configured.armed and configured.pull_toggle_button:
+            if down & self.layout.buttons.get(configured.pull_toggle_button, 0):
+                self.toggle_press(now)
+            while self.vendor_presses:
+                source, stamp = self.vendor_presses.popleft()
+                if source is configured:
+                    self.toggle_press(stamp)
+        settings = self.settings
         held = self.button_held(settings.trigger)
         pressed, self.trigger_held = held and not self.trigger_held, held
         self.wiggle_delta = 0
-        previous = self.settings
-        self.settings = settings
-        if settings is not previous and settings != previous:
+        if changed and settings != previous:
             self.steps = settings.steps()
             self.wait_for_release = held
             self.pull.wait_for_release = True
@@ -370,6 +410,8 @@ class NativeRepeat:
     def mouse_reports(self, packet, now):
         """Return the physical packet and an optional generated stationary packet."""
         if not self.report_protocol:
+            self.toggle_times.clear()
+            self.vendor_presses.clear()
             self.physical = None
             self.raw_buttons = self.output_buttons = 0
             self.synthetic = self.next_press = 0
@@ -408,7 +450,7 @@ class NativeRepeat:
         if self.physical is None:
             return packet, None
 
-        self.advance(now)
+        self.advance(now, changes & current if live else 0)
         buttons = self.mapped_buttons(self.settings, now)
         axes = self.mapped_axes(self.settings, bits, live, now)
         previous, self.output_buttons = self.output_buttons, buttons
@@ -434,6 +476,8 @@ def validate_layout(settings, layout):
         raise ValueError("The receiver does not expose that trigger button.")
     if settings.pull_pause_button and settings.pull_pause_button not in (*outputs, *TRIGGERS):
         raise ValueError("The receiver does not expose that pull-down pause button.")
+    if settings.pull_toggle_button and settings.pull_toggle_button not in (*outputs, *TRIGGERS):
+        raise ValueError("The receiver does not expose that pull-down toggle button.")
     targets = [settings.output, *(button for button, _, _ in settings.steps()),
                *(TAP_ACTIONS.get(action, action) for action in settings.button_map.values())]
     if any(button != "Ignore" and button not in outputs for button in targets):
@@ -444,7 +488,7 @@ def validate_layout(settings, layout):
     if any(source not in directions or target not in (*directions, "Ignore")
            for source, target in settings.wheel_map.items()):
         raise ValueError("The receiver does not expose one of the selected scroll directions.")
-    if settings.pull_down and "Right" not in outputs:
+    if (settings.pull_down or settings.pull_toggle_button) and "Right" not in outputs:
         raise ValueError("Pull-down requires physical left and right buttons.")
     return settings
 
@@ -461,6 +505,8 @@ def form_settings(value, layout):
         pull_speed=int(value("pull_speed", "30")),
         pull_variation=float(value("pull_variation", "15")), pull_angle=float(value("pull_angle", "3")),
         pull_pause_button=value("pull_pause_button", ""), pull_pause_input=value("pull_pause_input", "mapping"),
+        pull_toggle_button=value("pull_toggle_button", ""), pull_toggle_count=int(value("pull_toggle_count", "3")),
+        pull_toggle_ms=int(value("pull_toggle_ms", "600")),
         wiggle=value("wiggle") == "1",
     )
 

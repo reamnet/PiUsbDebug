@@ -60,6 +60,12 @@ class Capture:
                 self.lost_vendor = 0
 
 
+def effective_settings(state):
+    stored = state.settings
+    source, override = getattr(state, "pull_override", (None, None))
+    return override if source is stored else stored
+
+
 class MotionDebug:
     def __init__(self, layout):
         self.layout = layout
@@ -83,7 +89,8 @@ class MotionDebug:
         with self.lock:
             if self.processing or (self.active is not None and now < self.active.end):
                 raise ValueError("The motion capture is already running.")
-            self.active = Capture(now + delay, state.settings, duration=duration, rolling=action == "rolling")
+            settings = effective_settings(state)
+            self.active = Capture(now + delay, settings, duration=duration, rolling=action == "rolling")
             self.capture_id += 1
             self.completed = None
             self.result = None

@@ -2,7 +2,7 @@
 
 from html import escape
 
-from .motion_debug import CAPTURE_LENGTHS, MAX_DELAY_SECONDS
+from .motion_debug import CAPTURE_LENGTHS, MAX_DELAY_SECONDS, effective_settings
 from .native_repeat import CLICK_MODES, PULL_PAUSE_INPUT, TRIGGERS, wheel_choices
 
 
@@ -16,7 +16,8 @@ def status_payload(state):
     received, written = getattr(state, "report_counts", (0, 0))
     debug = getattr(state, "motion_debug", None)
     motion = debug.status() if debug is not None else {"remaining": 0, "result": None}
-    return {"connection": state.status, "control": state.last_control or "Waiting for input",
+    runtime = effective_settings(state)
+    return {"pull_down": runtime.pull_down, "armed": runtime.armed, "connection": state.status, "control": state.last_control or "Waiting for input",
             "pressed": state.last_pressed, "received": received, "written": written,
             "queue_waits": state.queue_waits, "timings": timings, "inputs": tuple(state.input_history), "motion": motion,
             "desktop_usb": getattr(state, "desktop_usb", None)}
@@ -28,7 +29,7 @@ def options(values, selected):
 
 
 def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel="", password_link=False):
-    s = state.settings
+    s = effective_settings(state)
     current = status_payload(state)
     buttons = tuple(layout.buttons)
     controls = (*buttons, *TRIGGERS)
@@ -131,6 +132,14 @@ def render_page(state, layout, csrf, notice, *, mouse_menu=False, release_panel=
         {select("pull_pause_input", "Pause button input", PULL_PAUSE_INPUT.items())}
       </div>
       <p>Pass through and Block take priority over remapping and trigger suppression while pull-down is enabled.</p>
+      <div class="fields cols-3">
+        {select("pull_toggle_button", "Multi-press toggle", (("", "Off"), *((name, name) for name in controls)))}
+        {number("pull_toggle_count", "Press count", 2, 8)}
+        {number("pull_toggle_ms", "Total window (ms)", 100, 5000)}
+      </div>
+      <p id="pull-status" role="status"></p>
+      <p>Press and release the selected button repeatedly within the window. Normal mappings still run.
+        The toggle lasts until settings are applied or the bridge restarts. Release active triggers before starting movement.</p>
       <details><summary>Pull-down presets</summary>
         <div class="profile-row"><label>Saved presets<select name="motion_selected">
           {options(zip(preset_names, preset_names), "")}</select></label>

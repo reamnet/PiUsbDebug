@@ -5,6 +5,9 @@ let lastPressed = "";
 let refreshing = false;
 let latestStatus = null;
 let startingMotion = false;
+const pullDown = document.querySelector('[name="pull_down"]');
+let pullEdited = false;
+pullDown.addEventListener("change", () => { pullEdited = true; });
 
 function list(id, lines) {
   byId(id).replaceChildren(...lines.map((line) => {
@@ -59,6 +62,9 @@ async function refresh() {
     if (!response.ok) throw new Error("Dashboard unavailable");
     const status = await response.json();
     latestStatus = status;
+    if (!pullEdited) pullDown.checked = status.pull_down;
+    byId("pull-status").textContent = !status.armed ? "Automation paused" :
+      status.pull_down ? "Pull-down enabled" : "Pull-down disabled";
     const fields = {
       connection: status.connection,
       "last-control": status.control,

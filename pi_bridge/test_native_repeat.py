@@ -443,6 +443,7 @@ class NativeRepeatTests(unittest.TestCase):
                     csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
                     settings = {"csrf": csrf, "enabled": "1", "armed": "1", "trigger": "G7", "output": "Right",
                                 "cps": "20", "variation": "10", "hold_min": "30", "hold_max": "50",
+                                "pull_toggle_button": "G6", "pull_toggle_count": "4", "pull_toggle_ms": "1200",
                                 "pull_down": "1", "pull_with_repeat": "1",
                                 "pull_pause_button": "G9", "pull_pause_input": "block"}
                     headers = {"Content-Type": "application/x-www-form-urlencoded"}
@@ -466,6 +467,9 @@ class NativeRepeatTests(unittest.TestCase):
             self.assertEqual(restarted.settings.pull_pause_button, "G9")
             self.assertEqual(restarted.settings.pull_pause_input, "block")
             self.assertEqual(restarted.settings.profiles["Default"]["pull_pause_input"], "block")
+            self.assertEqual(restarted.settings.pull_toggle_button, "G6")
+            self.assertEqual(restarted.settings.pull_toggle_count, 4)
+            self.assertEqual(restarted.settings.profiles["Default"]["pull_toggle_ms"], 1200)
             self.assertTrue(restarted.settings.pull_with_repeat)
             self.assertTrue(restarted.settings.profiles["Default"]["pull_with_repeat"])
 
@@ -508,6 +512,71 @@ class NativeRepeatTests(unittest.TestCase):
                 response.read()
                 self.assertFalse(repeat.state.settings.armed)
                 browser.close()
+
+    def test_multi_press_counts_physical_edges_only_and_preserves_input(self):
+        self.state.settings = RepeatSettings(pull_toggle_button="Middle", pull_toggle_count=2,
+                                             pull_toggle_ms=500, pull_speed=1000, pull_variation=0)
+        repeat = NativeRepeat(mouse_report(C547_DESCRIPTOR, 16), self.state, self.rng)
+        idle = bytes(13)
+        down = b"\x04" + idle[1:]
+        chord = b"\x03" + idle[1:]
+        both = b"\x07" + idle[1:]
+        for now, packet in ((1, idle), (1.1, down), (1.2, down), (1.3, idle), (2, down), (2.1, chord)):
+            self.assertEqual(repeat.mouse_reports(packet, now), (packet, None))
+        self.assertFalse(repeat.settings.pull_down)
+        self.assertEqual(repeat.mouse_reports(both, 2.2), (both, None))
+        self.assertTrue(repeat.settings.pull_down)
+        self.assertFalse(self.state.settings.pull_down)
+        self.assertEqual(repeat.mouse_reports(chord, 2.3), (chord, None))
+        self.assertEqual(repeat.mouse_reports(None, 2.4), (None, None))
+        repeat.mouse_reports(idle, 2.5)
+        repeat.mouse_reports(chord, 2.6)
+        self.assertIsNotNone(repeat.mouse_reports(None, 2.61)[1])
+        repeat.mouse_reports(both, 2.7)
+        repeat.mouse_reports(chord, 2.8)
+        self.assertEqual(repeat.mouse_reports(both, 2.9), (both, None))
+        self.assertFalse(repeat.settings.pull_down)
+        self.assertEqual(repeat.mouse_reports(None, 3), (None, None))
+
+    def test_multi_press_vendor_preserves_mapping_pause_and_protocol_reset(self):
+        self.state.settings = RepeatSettings(pull_toggle_button="G9", pull_toggle_count=2,
+                                             button_map={"G9": "Middle"})
+        idle = bytes(13)
+        repeat = NativeRepeat(mouse_report(C547_DESCRIPTOR, 16), self.state, self.rng)
+        repeat.mouse_reports(idle, 1)
+        def press():
+            self.assertEqual(repeat.vendor_report(vendor_buttons(1)), vendor_buttons())
+            repeat.vendor_report(vendor_buttons(1))
+            repeat.vendor_report(vendor_buttons())
+        press()
+        repeat.mouse_reports(None, 2)
+        self.assertFalse(repeat.settings.pull_down)
+        repeat.report_protocol = False
+        repeat.mouse_reports(idle, 3)
+        repeat.report_protocol = True
+        repeat.mouse_reports(idle, 4)
+        press()
+        repeat.mouse_reports(None, 5)
+        self.assertFalse(repeat.settings.pull_down)
+        repeat.vendor_report(vendor_buttons(1))
+        self.assertEqual(repeat.mouse_reports(None, 6)[1], b"\x04" + idle[1:])
+        self.assertTrue(repeat.settings.pull_down)
+        self.state.settings = replace(self.state.settings, armed=False)
+        self.assertEqual(repeat.mouse_reports(None, 7), (None, idle))
+        repeat.vendor_report(vendor_buttons())
+        for _ in range(3):
+            self.assertEqual(repeat.vendor_report(vendor_buttons(1)), vendor_buttons(1))
+            repeat.vendor_report(vendor_buttons())
+        repeat.mouse_reports(None, 8)
+        self.assertFalse(repeat.settings.pull_down)
+        self.assertFalse(repeat.settings.armed)
+
+    def test_multi_press_validation_and_legacy_defaults(self):
+        self.assertFalse(RepeatSettings().pull_toggle_button)
+        for invalid in ({"pull_toggle_button": "Wheel"}, {"pull_toggle_count": 1},
+                        {"pull_toggle_count": 2.5}, {"pull_toggle_ms": 0}, {"pull_toggle_ms": 5001}):
+            with self.assertRaises(ValueError):
+                RepeatSettings(**invalid).validate()
 
 
 if __name__ == "__main__":
