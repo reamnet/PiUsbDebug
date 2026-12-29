@@ -69,7 +69,15 @@ The release review added a guard against delayed writes across access changes, s
 
 In the extended WSL2 run, four simulated readers requested the 60 s window once per second for three simulated hours, starting after a full window. The process generated 10.8 million mouse reports. After the mouse ring reached 96,000 entries and the slower vendor ring filled at 24,576, peak RSS held at 53.9 MiB through the end. Live bins stayed at or below 400. First read cost 289 ms CPU and 48,750 JSON bytes. Subsequent first-reader updates averaged 5.24 ms and 1,131 bytes. The other three clients at the same sample point added 0.19 ms CPU combined. This accelerated benchmark excludes HTTP and USB scheduling. It cannot establish Pi input latency.
 
+### Dashboard upgrade qualification
+
+The starting candidate ebffb1b already had the required VERSION. The shipped v3.0.10 updater installs via a stable tag on main and the unchanged systemd unit. Normal configurations use read-time defaults. The new snapshot, previous revision and space checks first apply to updates initiated **from** v3.0.11. No independent watchdog or automatic rollback is installed.
+
+Run `artifacts/dev/bin/python -u -m scripts.test_dashboard_upgrade` from the qualified commit. This uses a temporary Git remote, mocked GitHub release metadata and Chromium on loopback. It runs managed workers directly from the published a7ac9ea tree and then the updated HEAD. It exercises the old dashboard with legacy G8, populated native profiles and selected custom settings. Faults cover prereleases, dirty state, fetch failure, inconsistent versions, tags outside main, contention, process interruption before merge, simulated ENOSPC, a failed startup and a damaged file. Recovery of the damaged fixture requires restoration. USB relay and systemd supervision are simulated. The test does not interrupt an actual SD write. Run `artifacts/dev/bin/python -m scripts.test_candidate` for the detached switch, parser-safe rollback and return to main with the earlier access policy and gesture preserved.
+
+The updater review passed 114 Pi tests on Python 3.10.22, 3.11.18 and 3.14.4, shell and JS syntax checks, 91 simulated firmware checks, 283 .NET checks and Chromium 161 dashboard checks. The 60-second synthetic graph run averaged 5.42 ms CPU and 1,113 bytes per steady first-client update. Peak RSS was 50.9 MiB. See the branch push workflow for Windows packaging and AVR compilation.
+
 ### Remaining work after explicit authorization
 
 - Run the [Pi acceptance checklist](PI-3.0.11-TEST.md) and record physical evidence, including the initial graph backfill under load. No physical qualification is claimed.
-- Recheck GitHub main and stable releases before integration. Roll the test Pi back to clean main before using the normal installer or updater. Obtain separate authorization before integration or stable publication.
+- Recheck GitHub main and stable releases before integration. Use the [publication checklist and detached return procedure](PI-3.0.11-UPDATES.md) to preserve settings on test devices. Obtain separate authorization before integration or stable publication.

@@ -39,7 +39,7 @@ def worker(root, port, fault):
         assert request.full_url == "https://api.github.com/repos/reamnet/PiUsbDebug/releases/latest"
         event("discover")
         tag = (root / "latest").read_text()
-        return BytesIO(json.dumps({"tag_name": tag, "draft": False, "prerelease": False}).encode())
+        return BytesIO(json.dumps({"tag_name": tag, "draft": False, "prerelease": "-rc" in tag}).encode())
 
     # Substitute the HTTP transport before importing the installed code.
     urllib.request.urlopen = metadata
@@ -215,6 +215,10 @@ def rehearse(browser, root, mode, head):
         with service(root, port, "power") as process:
             start()
             expect(page.locator("#release-message")).to_contain_text("Up to date")
+            latest.write_text("v3.0.11-rc.1")
+            page.click("#check-release")
+            expect(page.locator("#release-message")).to_contain_text("Could not check GitHub", timeout=9000)
+            assert post() == 400
             latest.write_text("v3.0.11")
             page.click("#check-release")
             expect(page.locator("#install-release")).to_be_visible()
@@ -227,10 +231,19 @@ def rehearse(browser, root, mode, head):
             assert post() == 303
             wait_for(lambda: "Could not install" in status()["result"])
             (root / "fail-download").unlink()
+            origin = root.parent / "origin.git"
+            git(origin, "update-ref", "refs/tags/v3.0.11", BASE)
+            assert post() == 303
+            wait_for(lambda: "does not match" in status()["result"])
+            git(origin, "update-ref", "refs/tags/v3.0.11", head)
+            git(origin, "update-ref", "refs/heads/main", BASE)
+            assert post() == 303
+            wait_for(lambda: "cannot fast-forward" in status()["result"])
+            git(origin, "update-ref", "refs/heads/main", head)
             assert "relay released" not in events.read_text()
             (root / "hold").touch()
             assert post() == 303
-            wait_for(lambda: events.read_text().count("fetch") == 2)
+            wait_for(lambda: events.read_text().count("fetch") == 4)
             assert post() == 400
             (root / "hold").unlink()
             assert process.wait(15) == 75
@@ -242,7 +255,8 @@ def rehearse(browser, root, mode, head):
             assert process.wait(15) == 0
             assert git(repo, "rev-parse", "HEAD") == BASE
             assert "Could not install" in (config / "settings.release-update.json").read_text()
-        print("PASS original updater: dirty tree, failed download, duplicate, interruption, ENOSPC before merge")
+        print("PASS original updater: prerelease, dirty tree, failed download, wrong version, off-main tag, "
+              "duplicate, interruption, ENOSPC before merge")
 
     latest.write_text("v3.0.10")
     with service(root, port) as process:

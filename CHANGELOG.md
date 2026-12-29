@@ -7,7 +7,8 @@
 - Added an optional multi-press toggle for native pull-down. Choose a physical button or G6–G9, press count and total time window. The gesture starts disabled, respects Pause automation and requires release of held activation triggers before movement starts.
 - Existing profiles load with the gesture off. No credential reset or migration of portable mouse profiles is required.
 - Live graphs pause when hidden and resume from incremental data. Parallel raw exports run one at a time to reduce peak memory.
-- Follow the [candidate test guide](docs/PI-3.0.11-TEST.md) for upgrade and rollback. Rolling back requires removal of the new toggle fields from native settings and saved profiles. The helper makes private backups and preserves current credentials and history.
+- On a managed v3.0.10 Pi with clean main, choose **Software updates → Check for updates → Install v3.0.11** once published. Save captures and release controls first. The bridge disconnects briefly and restarts automatically. No installer or manual settings conversion is needed.
+- Updates initiated from v3.0.11 check free space and retain the previous Git revision and a private settings backup. The original v3.0.10 updater cannot create this backup during the first upgrade. See the [upgrade and recovery guide](https://github.com/reamnet/PiUsbDebug/blob/v3.0.11/docs/PI-3.0.11-UPDATES.md) for limitations and detached test installations.
 
 ## PiUsbDebug v3.0.10
 

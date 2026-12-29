@@ -1,5 +1,7 @@
 # PiUsbDebug v3.0.11 physical test guide
 
+**For ordinary stable upgrades and for returning detached testers to main, use the [dashboard upgrade guide](PI-3.0.11-UPDATES.md).**
+
 This is a candidate for an existing Raspberry Pi 4 Model B installation. The production installer follows main. The dashboard updater requires a clean main checkout and a newer published stable tag. Neither selects an unpublished branch. The procedure below leaves main at v3.0.10, keeps the existing service definition and boot configuration, and checks out the test commit in detached HEAD mode.
 
 ## Before switching

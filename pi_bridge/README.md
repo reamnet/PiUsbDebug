@@ -8,7 +8,7 @@ USB mouse or receiver ── USB-A ──> Raspberry Pi 4 ── USB-C data ─�
                                Browser dashboard
 ```
 
-**Testing v3.0.11 on an existing v3.0.10 Pi?** Follow the [pinned candidate upgrade, acceptance and rollback procedure](../docs/PI-3.0.11-TEST.md). The normal installer follows main.
+**Upgrading an existing managed v3.0.10 Pi?** After stable publication, use **Software updates → Check for updates → Install v3.0.11**. See the [dashboard upgrade and recovery guide](../docs/PI-3.0.11-UPDATES.md), including the separate one-time return to main for detached testers. The [candidate procedure](../docs/PI-3.0.11-TEST.md) is for pre-release hardware testing only.
 
 ## Install the native Logitech bridge
 
@@ -23,7 +23,7 @@ The installer installs the runtime packages, clones or fast-forwards `main` unde
 
 If the installer reports that the USB device controller needs a reboot, run `sudo reboot` once. To let the installer reboot when needed, pass `--reboot` to the script. Keep the Logitech receiver connected to a Pi USB-A port and connect the Pi USB-C data connection to the Windows desktop.
 
-Visit `http://<pi-ip>:8765` from a device on your network. Sign in as `hwac` and read the generated password on the Pi with `sudo cat /root/.config/hwac-pi/web-password`. The network dashboard uses HTTP. Use it on a trusted network. Run `systemctl status hwac-native.service` to see whether the bridge is ready and `journalctl -u hwac-native.service -n 50 --no-pager` for startup details. Rerun the installer to update an existing installation.
+Visit `http://<pi-ip>:8765` from a device on your network. Sign in as `hwac` and read the generated password on the Pi with `sudo cat /root/.config/hwac-pi/web-password`. The network dashboard uses HTTP. Use it on a trusted network. Run `systemctl status hwac-native.service` to see whether the bridge is ready and `journalctl -u hwac-native.service -n 50 --no-pager` for startup details. Use **Software updates** for stable bridge updates.
 
 ### Change the dashboard password
 

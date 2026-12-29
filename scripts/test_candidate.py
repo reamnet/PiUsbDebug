@@ -20,9 +20,13 @@ def rehearse(root):
     source = Path(__file__).resolve().parents[1]
     commit = subprocess.check_output(["git", "-C", source, "rev-parse", "HEAD"], text=True).strip()
     repo, config = root / "checkout", root / "hwac-pi"
-    # Simulate the installer's single-branch clone. Fetch the test commit explicitly.
+    # Pin the installer's starting main even if the developer's main moves later.
+    future = root / "future.git"
+    subprocess.run(["git", "clone", "-q", "--shared", "--bare", source, future], check=True)
+    for ref, sha in (("refs/heads/main", candidate.BASE), ("refs/heads/local/v3.0.11", commit)):
+        subprocess.run(["git", "-C", future, "update-ref", ref, sha], check=True)
     subprocess.run(["git", "clone", "-q", "--shared", "--single-branch", "--branch", "main",
-                    source, repo], check=True)
+                    future, repo], check=True)
     config.mkdir(mode=0o700)
     native = config / candidate.NATIVE
     native.write_text(json.dumps({"trigger": "G8", "profiles": {"Original": {"trigger": "G6"}}}))
@@ -54,7 +58,7 @@ assert MouseHistory(config / 'settings.native-repeat.history.json', state).enabl
 
     with (patch.object(candidate, "REPO", repo), patch.object(candidate, "CONFIG", config),
           patch.object(candidate, "service") as service):
-        candidate.git("fetch", "--no-tags", str(source), "refs/heads/local/v3.0.11")
+        candidate.git("fetch", "--no-tags", str(future), "refs/heads/local/v3.0.11")
         assert candidate.git("rev-parse", "FETCH_HEAD") == commit
         parse()
         before = snapshot()
@@ -99,8 +103,6 @@ assert MouseHistory(config / 'settings.native-repeat.history.json', state).enabl
 
         # Model a future published tag in a disposable bare repository only.
         # Exercise the actual fetch/version/ancestry checks, stopping before apply.
-        future = root / "future.git"
-        subprocess.run(["git", "clone", "-q", "--shared", "--bare", source, future], check=True)
         for ref in ("refs/heads/main", "refs/tags/v3.0.11"):
             subprocess.run(["git", "-C", future, "update-ref", ref, commit], check=True)
         stop = threading.Event()
