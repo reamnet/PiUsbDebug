@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import threading
 import unittest
 from unittest.mock import patch
@@ -161,3 +162,79 @@ class ReleaseApplicationTests(unittest.TestCase):
         self.assertFalse(self.stop.is_set())
         self.assertIn("does not match", self.updater.result)
         self.assertEqual(self.profile.read_bytes(), self.saved_g8)
+
+    def test_private_backup_uses_shutdown_state_and_retains_previous_revision(self):
+        old = self.git(self.checkout, "rev-parse", "HEAD")
+        for path in self.updater.backup_files():
+            if path != self.profile:
+                path.write_bytes(path.name.encode())
+        self.updater.prepare("v3.0.1")
+        target = self.root / "settings.pre-update.zip"
+        self.assertFalse(target.exists())
+        history = self.root / "settings.native-repeat.history.json"
+        history.write_bytes(b'{"totals":{"receiver_reports":821}}')
+        self.updater.finish()
+        self.assertEqual(self.git(self.checkout, "rev-parse", release.PREVIOUS_REF), old)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        with release.ZipFile(target) as archive:
+            self.assertEqual(json.loads(archive.read("revision.json")), {"previous": old, "target": "v3.0.1"})
+            for path in self.updater.backup_files():
+                self.assertEqual(archive.read(path.name), path.read_bytes())
+            self.assertEqual(len(archive.namelist()), 7)
+
+    def test_low_space_before_or_after_fetch_keeps_service_running(self):
+        with patch.object(release.shutil, "disk_usage") as usage:
+            usage.return_value.free = 0
+            self.updater.prepare("v3.0.1")
+            self.latest.assert_not_called()
+            self.assertIn("Insufficient free space", self.updater.result)
+            self.assertFalse(self.stop.is_set())
+            enough = SimpleNamespace(free=2 * release.SPACE_MARGIN)
+            low = SimpleNamespace(free=release.SPACE_MARGIN)
+            usage.side_effect = [enough, enough, enough, low]
+            self.updater.prepare("v3.0.1")
+            self.latest.assert_called_once()
+            self.assertIn("Insufficient free space", self.updater.result)
+            self.assertFalse(self.stop.is_set())
+
+    def test_link_in_backup_set_rejected(self):
+        (self.root / "web-password").symlink_to(self.profile)
+        self.updater.prepare("v3.0.1")
+        self.assertFalse(self.stop.is_set())
+        self.assertIn("non-regular", self.updater.result)
+
+    def test_interrupted_snapshot_preserves_previous_archive_and_revision(self):
+        target = self.root / "settings.pre-update.zip"
+        target.write_bytes(b"earlier backup")
+        old = self.git(self.checkout, "rev-parse", "HEAD")
+        self.updater.prepare("v3.0.1")
+        self.assertTrue(self.stop.is_set())
+        files = set(self.root.iterdir())
+        with patch.object(release.os, "fsync", side_effect=OSError("disk full")):
+            self.updater.finish()
+        self.assertEqual(set(self.root.iterdir()) - files, {self.result})
+        self.assertEqual(target.read_bytes(), b"earlier backup")
+        self.assertEqual(self.profile.read_bytes(), self.saved_g8)
+        self.assertEqual(self.git(self.checkout, "rev-parse", "HEAD"), old)
+        self.assertIn("private configuration backup", self.updater.result)
+
+    def test_changed_checkout_during_backup_blocks_merge(self):
+        snapshot = self.updater.backup
+
+        def changed(*args):
+            snapshot(*args)
+            (self.checkout / "local").touch()
+
+        self.updater.prepare("v3.0.1")
+        with patch.object(self.updater, "backup", changed):
+            self.updater.finish()
+        self.assertIn("local PiUsbDebug checkout changes", self.updater.result)
+        self.assertEqual((self.checkout / release.VERSION_FILE).read_text().strip(), "v3.0.0")
+
+    def test_release_outside_published_main_rejected(self):
+        self.git(self.origin, "switch", "-c", "unmerged")
+        self.record_release("v3.0.2")
+        self.latest.return_value = "v3.0.2"
+        self.updater.prepare("v3.0.2")
+        self.assertFalse(self.stop.is_set())
+        self.assertIn("cannot fast-forward", self.updater.result)

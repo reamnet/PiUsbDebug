@@ -97,7 +97,7 @@ def run_managed(args, run_native, *, lock_dir=Path("/run/lock")):
         menu = MouseMenu(library)
         menu.updater = ReleaseUpdater(Path(__file__).resolve().parents[1], args.config.with_suffix(".release-update.json"),
                                       menu.stop, managed=os.geteuid() == 0 and bool(os.environ.get("INVOCATION_ID")),
-                                      lock_dir=lock_dir)
+                                      lock_dir=lock_dir, config_file=args.config)
         result = run_selected_mouse(args, run_native, menu)
         if result == 0:
             menu.updater.finish()

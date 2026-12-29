@@ -7,11 +7,15 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import stat
 import subprocess
+import tempfile
 import threading
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+from zipfile import ZipFile
 
 from .service import write_settings_file
 
@@ -22,6 +26,8 @@ RELEASE_URL = f"https://github.com/{REPOSITORY}/releases/tag/"
 VERSION_FILE = "pi_bridge/VERSION"
 RELEASE_REF = "refs/piusbdebug/update/release"
 MAIN_REF = "refs/piusbdebug/update/main"
+PREVIOUS_REF = "refs/piusbdebug/update/previous"
+SPACE_MARGIN = 8 * 1024 * 1024
 GIT_ERRORS = (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired)
 
 
@@ -55,9 +61,11 @@ def latest_release():
 
 
 class ReleaseUpdater:
-    def __init__(self, checkout, result_file, stop, *, managed=False, lock_dir=Path("/run/lock")):
+    def __init__(self, checkout, result_file, stop, *, managed=False, lock_dir=Path("/run/lock"),
+                 config_file=None):
         self.checkout = checkout
         self.result_file = result_file
+        self.config_file = config_file or result_file.with_name("settings.json")
         self.stop = stop
         self.managed = managed
         self.lock_path = lock_dir / "piusbdebug-install.lock"
@@ -157,6 +165,8 @@ class ReleaseUpdater:
     def fail(self, error):
         if isinstance(error, ValueError):
             message = str(error)
+        elif isinstance(error, subprocess.TimeoutExpired):
+            message = "Git timed out. Check connectivity, free space and checkout status before retrying."
         else:
             message = "Could not install the release. See the PiUsbDebug service log for details."
             print(f"PiUsbDebug update failed: {error}", flush=True)
@@ -165,6 +175,64 @@ class ReleaseUpdater:
         with self.lock:
             self.installing = False
             self.write_result(message)
+
+    def backup_files(self):
+        config = self.config_file
+        return (config, config.with_suffix(".native-repeat.json"), config.with_suffix(".mouse-library.json"),
+                config.with_suffix(".native-repeat.history.json"), config.with_name("web-password"),
+                config.with_name("dashboard-auth.json"))
+
+    def check_space(self):
+        # A minimum reserve, not a prediction of Git's pack or checkout size.
+        directory = self.config_file.parent
+        if directory.resolve().is_relative_to(self.checkout.resolve()):
+            raise ValueError("Keep the private PiUsbDebug configuration outside the checkout.")
+        size = 0
+        for path in self.backup_files():
+            try:
+                info = path.lstat()
+            except FileNotFoundError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError("Cannot back up a linked or non-regular configuration file.")
+            size += info.st_size
+        if (shutil.disk_usage(self.checkout).free < SPACE_MARGIN or
+                shutil.disk_usage(directory).free < SPACE_MARGIN + size):
+            raise ValueError("Insufficient free space for the update and configuration backup.")
+
+    def backup(self, old_head, tag):
+        # Only snapshot known state after the relay and history writer have exited.
+        target = self.config_file.with_suffix(".pre-update.zip")
+        pending = None
+        self.check_space()
+        try:
+            with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as output:
+                pending = Path(output.name)
+                with ZipFile(output, "w") as archive:
+                    archive.writestr("revision.json", json.dumps({"previous": old_head, "target": tag}))
+                    for path in self.backup_files():
+                        try:
+                            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                        except FileNotFoundError:
+                            continue
+                        with os.fdopen(fd, "rb") as source:
+                            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                                raise ValueError("Cannot back up a non-regular configuration file.")
+                            with archive.open(path.name, "w") as entry:
+                                shutil.copyfileobj(source, entry)
+                output.flush()
+                os.fsync(output.fileno())
+            pending.replace(target)
+            directory = os.open(target.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except OSError as error:
+            raise ValueError("Could not save the private configuration backup. Check storage and permissions.") from error
+        finally:
+            if pending is not None:
+                pending.unlink(missing_ok=True)
 
     def prepare(self, tag):
         try:
@@ -176,6 +244,7 @@ class ReleaseUpdater:
                 except BlockingIOError as error:
                     raise ValueError("Another PiUsbDebug installation is running.") from error
                 old_head = self.clean_head()
+                self.check_space()
                 if latest_release() != tag:
                     with self.lock:
                         self.next_check = 0.0
@@ -193,11 +262,12 @@ class ReleaseUpdater:
                     if error.returncode != 1:
                         raise
                     raise ValueError("The release cannot fast-forward this checkout. Your local commits have been preserved.") from error
+                self.check_space()
                 with self.lock:
                     if self.stop.is_set():
                         return
                     self.pending = (tag, old_head, commit, stack.pop_all())
-                    self.result = "Release verified. The bridge is restarting…"
+                    self.result = "Release verified. Stopping the bridge to back up settings and restart…"
                     self.stop.set()
         except GIT_ERRORS as error:
             self.fail(error)
@@ -213,6 +283,10 @@ class ReleaseUpdater:
             try:
                 if self.clean_head() != old_head:
                     raise ValueError("The checkout changed while the update was downloading. Try again from main.")
+                self.backup(old_head, tag)
+                self.git("update-ref", PREVIOUS_REF, old_head)
+                if self.clean_head() != old_head:
+                    raise ValueError("The checkout changed during backup. Try again from main.")
                 self.git("merge", "--ff-only", commit)
                 self.write_result(f"Installed {tag}.")
                 print(f"Installed PiUsbDebug {tag} at {commit}.", flush=True)

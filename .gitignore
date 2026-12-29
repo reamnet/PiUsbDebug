@@ -16,3 +16,4 @@ hwac-mouse-capture.json
 hwac-mouse-lifetime.json
 .env
 .venv/
+*.pre-update.zip
