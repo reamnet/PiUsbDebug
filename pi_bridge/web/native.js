@@ -61,6 +61,12 @@ async function refresh() {
     const response = await fetch("/api/status", { cache: "no-store", signal: AbortSignal.timeout(2000) });
     if (!response.ok) throw new Error("Dashboard unavailable");
     const status = await response.json();
+    const token = response.headers.get("X-HWAC-CSRF");
+    if (token && document.querySelector('[name="csrf"]')?.value !== token) {
+      document.querySelectorAll('[name="csrf"]').forEach(input => { input.value = token; });
+    }
+    const warning = document.getElementById("access-warning");
+    if (warning) warning.hidden = response.headers.get("X-HWAC-Login") !== "disabled";
     latestStatus = status;
     if (!pullEdited) pullDown.checked = status.pull_down;
     byId("pull-status").textContent = !status.armed ? "Automation paused" :

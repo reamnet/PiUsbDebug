@@ -575,7 +575,7 @@ def lan_password(filename):
 
 
 @contextmanager
-def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
+def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None, require_password=False):
     from .native_web import render_page, status_payload
 
     state = State(filename, RepeatSettings)
@@ -591,7 +591,9 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
         ("motion_graphs.js", "text/javascript; charset=utf-8"),
     )}
     password_file = filename.with_name("web-password")
-    password = DashboardPassword(password_file, lan_password(password_file)) if listen != "127.0.0.1" else None
+    password = None
+    if require_password or listen != "127.0.0.1":
+        password = DashboardPassword(password_file, lan_password(password_file))
     validate_layout(state.settings, layout)
     vendor_bits = {name: bit for name, (bit, _, _) in TRIGGERS.items()}
     queries = {"/api/motion-live": lambda params: state.motion_debug.live(vendor_bits, params.get("cursor", [""])[0])}
@@ -617,6 +619,7 @@ def repeat_settings(filename, port, layout, *, listen="127.0.0.1", menu=None):
                render=render,
                update=lambda state, value: update_repeat_settings(state, value, layout),
                json_routes=routes, query_routes=queries, **extra_options) as server:
+        state.dashboard_port = server.server_port
         web = threading.Thread(target=server.serve_forever, daemon=True)
         history_stop = threading.Event()
         logger = threading.Thread(target=history.run, args=(history_stop,), daemon=True, name="mouse-history")

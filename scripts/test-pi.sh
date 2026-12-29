@@ -8,3 +8,4 @@ done
 "${PYTHON:-python3}" -m unittest "${modules[@]}"
 for file in pi_bridge/web/*.js; do node --check "$file"; done
 bash -n install-pi.sh
+bash -n pi_bridge/gadget.sh

@@ -14,7 +14,7 @@ def basic_credentials(password):
     return b"Basic " + b64encode(f"hwac:{password}".encode())
 
 
-ACCESS_WARNING = """<p class="access-warning" role="alert"><strong>Authentication disabled.</strong>
+ACCESS_WARNING = """<p id="access-warning" class="access-warning" role="alert"><strong>Authentication disabled.</strong>
 Anyone who can reach this dashboard can read diagnostics, change settings and install available updates.
 Keep this device on an isolated, trusted network. <a href="/account">Restore sign-in</a></p>"""
 

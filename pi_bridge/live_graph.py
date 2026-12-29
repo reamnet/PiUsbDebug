@@ -59,7 +59,11 @@ class LiveGraph:
 
             layout = debug.layout
             axes = [(name, axis) for name, axis in layout.axes.items() if name in ("x", "y", "wheel", "pan")]
-            for report in reversed(reports):
+            for n, report in enumerate(reversed(reports)):
+                if n and n % 512 == 0:
+                    # Give the USB threads a scheduling opportunity during backfill.
+                    time.sleep(0)
+
                 submit = report.submitted_at
                 read = report.received_at
                 row = bucket(submit)
@@ -67,13 +71,29 @@ class LiveGraph:
                     if read is not None:
                         peak(row, "timing", 0, round((submit - read) * 1000, 3))
                     peak(row, "timing", 1, round((report.completed_at - submit) * 1000, 3))
-                for side, at, packet in ((0, read, report.receiver), (1, report.completed_at, report.desktop)):
-                    if at is None:
-                        continue
-                    row = bucket(at)
-                    if row is not None:
-                        add(row, "reports", side, 1)
-                    if report.report_protocol and packet is not None and layout.matches(packet):
+                raw = bucket(read) if read is not None else None
+                sent = bucket(report.completed_at)
+                if raw is not None:
+                    add(raw, "reports", 0, 1)
+                if sent is not None:
+                    add(sent, "reports", 1, 1)
+                if not report.report_protocol:
+                    continue
+                # Most physical packets pass through unchanged. Decode them once.
+                if (raw is not None and sent is not None and report.receiver == report.desktop
+                        and layout.matches(report.desktop)):
+                    bits = int.from_bytes(report.desktop, "little")
+                    held = bits & layout.button_mask
+                    presses(raw, "button:", 0, held, layout.buttons)
+                    presses(sent, "button:", 1, held, layout.buttons)
+                    for name, axis in axes:
+                        value = axis.read(bits)
+                        record = peak if name in ("x", "y") else add
+                        record(raw, name, 0, value)
+                        record(sent, name, 1, value)
+                    continue
+                for side, row, packet in ((0, raw, report.receiver), (1, sent, report.desktop)):
+                    if packet is not None and layout.matches(packet):
                         bits = int.from_bytes(packet, "little")
                         presses(row, "button:", side, bits & layout.button_mask, layout.buttons)
                         if row is not None:

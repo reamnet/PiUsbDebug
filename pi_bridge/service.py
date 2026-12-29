@@ -481,7 +481,8 @@ def update_settings(state, value):
 
 
 def serve(state, port, *, render=render_page, update=update_settings, listen="127.0.0.1",
-          password=None, assets=None, json_routes=None, query_routes=None, pages=None, max_form_bytes=4096, max_form_fields=None):
+          password=None, assets=None, json_routes=None, query_routes=None, pages=None,
+          max_form_bytes=4096, max_form_fields=None):
     if listen != "127.0.0.1" and not password:
         raise ValueError("A web password is required for network access.")
     csrf = secrets.token_urlsafe(32)
@@ -509,7 +510,8 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
             super().setup()
 
         def log_request(self, code="-", size="-"):
-            if self.path.partition("?")[0] not in ("/api/motion-live", "/api/status", "/api/mouse-input", "/api/update") or code != 200:
+            quiet = ("/api/motion-live", "/api/status", "/api/mouse-input", "/api/update")
+            if self.path.partition("?")[0] not in quiet or code != 200:
                 super().log_request(code, size)
 
         def send_content(self, code, content_type, body):
@@ -517,6 +519,12 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            # Keep existing forms (including Pause) usable after an access change
+            # or reconnect. Only successful same-origin readers can see the token.
+            if code == 200 and self.path in ("/api/status", "/api/mouse-input"):
+                self.send_header("X-HWAC-CSRF", csrf)
+                if changeable_password:
+                    self.send_header("X-HWAC-Login", "required" if password.enabled else "disabled")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
@@ -524,8 +532,9 @@ def serve(state, port, *, render=render_page, update=update_settings, listen="12
 
         def respond(self, code, page, notice=""):
             body = page(state, csrf, notice)
-            if changeable_password and not password.enabled:
-                body = re.sub(r"<main[^>]*>", lambda m: m[0] + ACCESS_WARNING, body, count=1)
+            if changeable_password:
+                warning = ACCESS_WARNING.replace("<p ", "<p hidden ", 1) if password.enabled else ACCESS_WARNING
+                body = re.sub(r"<main[^>]*>", lambda m: m[0] + warning, body, count=1)
             self.send_content(code, "text/html; charset=utf-8", body.encode())
 
         def allowed(self, *, post=False):

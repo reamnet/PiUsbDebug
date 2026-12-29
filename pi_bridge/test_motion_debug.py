@@ -196,3 +196,42 @@ class MotionDebugTests(unittest.TestCase):
             self.assertEqual(self.debug.live({})["bins"], {})
             self.debug.stop()
             self.debug.status()
+
+    def test_concurrent_live_readers_share_decode_and_track_distinct_packets(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        self.clock.return_value = 100.2
+        raw = self.packet(x=1, buttons=1, wheel=2)
+        sent = self.packet(x=5, buttons=2, wheel=-1)
+        self.debug.record(raw, sent, 100.01, 100.02, 100.04, True)
+        self.debug.record(None, sent, None, 100.06, 100.07, True)
+        self.debug.record(raw, sent, 100.11, 100.12, 100.13, False)
+        with ThreadPoolExecutor(max_workers=4) as workers:
+            pages = list(workers.map(self.debug.live, [{}] * 4))
+        for page in pages:
+            rows = page["bins"]
+            self.assertEqual(rows[0]["button:Left"], [1, 0])
+            self.assertEqual(rows[0]["button:Right"], [0, 1])
+            self.assertEqual(rows[0]["wheel"], [2, -1])
+            self.assertEqual(rows[0]["x"], [1, 5])
+            self.assertEqual(rows[1]["x"], [None, 5])
+            self.assertEqual(rows[1]["reports"], [0, 1])
+            self.assertNotIn("button:Right", rows[1])
+            self.assertNotIn("x", rows[2])
+            self.assertEqual(self.debug.live({}, page["cursor"])["bins"], {})
+
+    def test_catch_up_after_raw_ring_overflow_is_bounded(self):
+        self.finish()
+        with patch("pi_bridge.motion_debug.MAX_REPORTS", 3):
+            self.debug.start(self.state, {"capture_action": "rolling"}.get)
+        initial = self.debug.live({})
+        packet = self.packet(1)
+        for i in range(20):
+            self.clock.return_value += .001
+            now = self.clock.return_value
+            self.debug.record(packet, packet, now, now, now, True)
+        page = self.debug.live({}, initial["cursor"])
+        self.assertEqual(page["trimmed"], (17, 0))
+        self.assertEqual(page["bins"][0]["reports"], [3, 3])
+        self.assertTrue(self.debug.live({}, "unrelated.3")["reset"])
+        self.assertEqual(self.debug.live({}, page["cursor"])["bins"], {})
